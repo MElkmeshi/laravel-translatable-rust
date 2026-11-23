@@ -27,7 +27,7 @@ This page collects the Rust API differences, adapter requirements, and edge case
 | Locale value comparison and LIKE operators | `where_json_contains_locale`, `where_json_contains_locales`, `Comparison` | comparison test |
 | Partial-value search across columns and locales | `where_translation_like`, configured/default/explicit locales, SQL grouping and wildcards | search matrix, pagination, and injection tests |
 | Service registration and runtime-local facade equivalent | `TranslatableServiceProvider`, typed container `resolve` | provider-isolation test |
-| Validation guidance | Typed field/shape errors; application validation; external PHP uniqueness extension is not part of this package | declaration test and executable validation guide |
+| Validation guidance | Typed field/shape errors; application validation; external PHP uniqueness extension is not part of this package | declaration and shape tests |
 
 ## Rust adaptations
 
@@ -63,6 +63,12 @@ This page collects the Rust API differences, adapter requirements, and edge case
   includes non-idempotent setters and an empty old value after clearing the field.
 - Ordinary typed model accessors remain model methods. Translation hooks apply only
   to translated fields. Serialized presentation is separate from raw persistence.
+- Rust uses an explicit custom-trait call instead of overriding `to_array` on every
+  model. Related fields already serialized by the model remain in the result.
+  `to_localized_array` provides a built-in current-locale view. Use Serde when saving
+  the model to keep all locale values.
+- Uniqueness validation belongs to the application. Enforce uniqueness with a
+  database constraint or transaction too, so concurrent writes cannot create duplicates.
 
 ## Values and fallbacks
 

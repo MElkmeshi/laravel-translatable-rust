@@ -17,7 +17,7 @@ The required steps to make a model translatable are:
 
 - First, implement `Model` and `HasTranslations` for your model.
 - Next, declare which attributes are translatable using `TRANSLATABLE`.
-- Finally, make sure that all translatable attributes use JSON columns in your database.
+- Finally, you should make sure that all translatable attributes are set to the `json`-datatype in your database. If your database doesn't support `json`-columns, use `text`.
 
 Here's an example of a prepared model:
 
@@ -45,23 +45,11 @@ impl HasTranslations for NewsItem {
 }
 ```
 
-You can declare as many attributes as you need. For nested JSON fields, use `meta->description`.
-If you also declare `ADDITIONAL_TRANSLATABLE`, both lists are merged and deduplicated.
+The constant accepts a list of column names, so you can pass as many as you need. For nested JSON fields, use `meta->description`.
+When both `TRANSLATABLE` and `ADDITIONAL_TRANSLATABLE` are present, their values are merged and deduplicated.
 
-Create your settings with `Translatable::default()`, or register them with a service provider:
-
-```rust
-use spatie_translatable::{Translatable, TranslatableServiceProvider, json};
-use spatie_translatable::contracts::{Config, Runtime, resolve};
-use test_runtime::{Application, JsonConfig};
-
-let mut config = JsonConfig::default();
-config.set("app.locale", json!("nl"))?;
-config.set("app.fallback_locale", json!("en"))?;
-let app = Application::boot(config, &[&TranslatableServiceProvider])?;
-let settings = resolve::<Translatable>(app.container())?;
-assert_eq!(settings.locale, "nl");
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
+Use `Translatable::default()` for settings and your application's `Events` dispatcher.
+Translation methods are available through `news_item.translations(&settings, &events)`.
+Save the model with `models.save(&mut news_item)`.
 
 See [the complete example](../examples/news.rs) for creating a table and saving your model.

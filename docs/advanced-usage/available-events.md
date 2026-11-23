@@ -5,19 +5,24 @@ weight: 1
 
 Right after calling `set_translation`, the `TranslationHasBeenSetEvent::NAME` event will be fired.
 
-The event contains these fields:
+This is how that event looks like:
 
 ```rust
-use spatie_translatable::{TranslationHasBeenSetEvent, json};
+use serde_json::Value;
 
-let change = TranslationHasBeenSetEvent {
-    model: json!({"id": 1, "name": {"en": "Hello"}}),
-    key: "name".into(),
-    locale: "en".into(),
-    old_value: json!(""),
-    new_value: json!("Hello"),
-};
-# assert_eq!(change.new_value, json!("Hello"));
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TranslationHasBeenSetEvent {
+    pub model: Value,
+    pub key: String,
+    pub locale: String,
+    pub old_value: Value,
+    pub new_value: Value,
+}
+# let event = spatie_translatable::TranslationHasBeenSetEvent {
+#     model: serde_json::json!({"id": 1}), key: "name".into(), locale: "en".into(),
+#     old_value: serde_json::json!(""), new_value: serde_json::json!("Hello"),
+# };
+# let documented: TranslationHasBeenSetEvent = serde_json::from_value(serde_json::to_value(event)?)?;
+# assert_eq!(documented.new_value, "Hello");
+# Ok::<(), serde_json::Error>(())
 ```
-
-In your listener, deserialize `event.payload` as `TranslationHasBeenSetEvent` to read these fields.

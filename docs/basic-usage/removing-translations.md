@@ -13,10 +13,10 @@ You can forget a translation for a specific field using the `forget_translation`
 # let mut news_item = NewsItem::default();
 # let settings = Translatable::default();
 # let events = LocalEvents::default();
-# let mut translations = news_item.translations(&settings, &events);
-# translations.set_attribute("name", json!({"en": "Hello", "nl": "Hallo"}))?;
-translations.forget_translation("name", "nl")?;
-# assert!(!translations.has_translation("name", Some("nl"))?);
+# news_item.translations(&settings, &events).set_attribute("name", json!({"en": "Hello", "nl": "Hallo"}))?;
+news_item.translations(&settings, &events).forget_translation("name", "nl")?;
+# assert!(!news_item.translations(&settings, &events).has_translation("name", Some("nl"))?);
+# assert_eq!(news_item.attributes["name"]["en"], "Hello");
 # Ok::<(), spatie_translatable::Error>(())
 ```
 
@@ -30,11 +30,10 @@ You can forget all translations for a specific locale:
 # let mut news_item = NewsItem::default();
 # let settings = Translatable::default();
 # let events = LocalEvents::default();
-# let mut translations = news_item.translations(&settings, &events);
-# translations.set_translation("name", "nl", "Hallo")?;
-# translations.set_translation("meta->description", "nl", "Beschrijving")?;
-translations.forget_all_translations("nl")?;
-# assert!(translations.locales()?.is_empty());
+# news_item.translations(&settings, &events).set_translation("name", "nl", "Hallo")?;
+# news_item.translations(&settings, &events).set_translation("meta->description", "nl", "Beschrijving")?;
+news_item.translations(&settings, &events).forget_all_translations("nl")?;
+# assert!(news_item.translations(&settings, &events).locales()?.is_empty());
 # Ok::<(), spatie_translatable::Error>(())
 ```
 

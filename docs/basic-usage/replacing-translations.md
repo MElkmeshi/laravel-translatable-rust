@@ -15,13 +15,18 @@ Here's an example:
 # let mut news_item = NewsItem::default();
 # let settings = Translatable::default();
 # let events = LocalEvents::default();
-# let mut translations = news_item.translations(&settings, &events);
-let names = json!({"en": "hello", "es": "hola"});
-translations.set_translations("name", names.as_object().unwrap().clone())?;
-assert_eq!(translations.get_translated_locales("name")?, ["en", "es"]);
+let translations = json!({"en": "hello", "es": "hola"});
+news_item.translations(&settings, &events)
+    .set_translations("hello", translations.as_object().unwrap().clone())?;
+# let all_translations =
+news_item.translations(&settings, &events).all_translations(None)?;
+# assert_eq!(all_translations["hello"], translations);
 
-let new_names = json!({"en": "hello"});
-translations.replace_translations("name", new_names.as_object().unwrap().clone())?;
-assert_eq!(translations.get_translated_locales("name")?, ["en"]);
+let new_translations = json!({"en": "hello"});
+news_item.translations(&settings, &events)
+    .replace_translations("hello", new_translations.as_object().unwrap().clone())?;
+# let all_translations =
+news_item.translations(&settings, &events).all_translations(None)?;
+# assert_eq!(all_translations["hello"], new_translations);
 # Ok::<(), spatie_translatable::Error>(())
 ```

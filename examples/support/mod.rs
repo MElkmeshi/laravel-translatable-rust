@@ -19,7 +19,7 @@ impl Model for NewsItem {
 }
 
 impl HasTranslations for NewsItem {
-    const TRANSLATABLE: &'static [&'static str] = &["name", "meta->description"];
+    const TRANSLATABLE: &'static [&'static str] = &["name", "hello", "body", "meta->description"];
     fn translation_attributes(&self) -> &Attributes {
         &self.attributes
     }
