@@ -1,0 +1,44 @@
+[package]
+name = "spatie-translatable"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "JSON-backed model translations"
+license = "MIT"
+publish = false
+
+[workspace]
+members = ["integration/crates/contracts", "integration/crates/standin"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+contracts = { package = "spatie-laravel-contracts", path = "integration/crates/contracts" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+test_runtime = { package = "spatie-laravel-standin", path = "integration/crates/standin" }
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[profile.release]
+lto = "thin"
+strip = true
