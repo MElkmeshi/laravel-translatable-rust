@@ -52,4 +52,4 @@ Use `Translatable::default()` for settings and your application's `Events` dispa
 Translation methods are available through `news_item.translations(&settings, &events)`.
 Save the model with `models.save(&mut news_item)`.
 
-See [the complete example](../examples/news.rs) for creating a table and saving your model.
+See [the complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) for creating a table and saving your model.

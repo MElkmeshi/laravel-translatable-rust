@@ -45,4 +45,4 @@ impl<M: BaseHasTranslations> HasTranslations for Translations<'_, M> {
 # Ok::<(), spatie_translatable::Error>(())
 ```
 
-Call `HasTranslations::to_array(&news_item.translations(&settings, &events))` to select the custom trait method. See [serialization differences](../../PARITY.md#rust-adaptations) for the built-in alternatives.
+Call `HasTranslations::to_array(&news_item.translations(&settings, &events))` to select the custom trait method. See [serialization differences](https://github.com/spatie/laravel-translatable-rust/blob/main/PARITY.md#rust-adaptations) for the built-in alternatives.
