@@ -1,6 +1,8 @@
 ---
 title: v1
 slogan: JSON-backed model translations
+githubUrl: https://github.com/spatie/laravel-translatable-rust
+branch: main
 ---
 
 - [Introduction](introduction.md)
@@ -13,3 +15,4 @@ slogan: JSON-backed model translations
 - [Questions and issues](questions-issues.md)
 - [Changelog](changelog.md)
 - [About us](about-us.md)
+- [Testing](testing.md)
