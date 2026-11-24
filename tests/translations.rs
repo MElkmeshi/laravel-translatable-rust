@@ -464,6 +464,56 @@ fn declarations_are_merged_and_invalid_translation_access_is_typed() -> Result<(
 }
 
 #[test]
+fn malformed_nested_translation_parents_are_not_silently_overwritten() -> Result<()> {
+    let settings = Translatable::default();
+    let events = LocalEvents::default();
+    for meta in [
+        json!("corrupt"),
+        json!([{"field": {"en": "value"}}]),
+        json!({"deep": 42}),
+    ] {
+        let mut article = Article {
+            attributes: object(json!({"meta": meta})),
+            ..Default::default()
+        };
+        let mut translations = article.translations(&settings, &events);
+        assert!(matches!(
+            translations.get_translations("meta->deep->field", None),
+            Err(Error::InvalidTranslations(_))
+        ));
+        assert!(matches!(
+            translations.set_translation("meta->deep->field", "en", "new"),
+            Err(Error::InvalidTranslations(_))
+        ));
+        assert_eq!(translations.model().attributes["meta"], meta);
+    }
+    for meta in [
+        json!(null),
+        json!({}),
+        json!([]),
+        json!({"deep": null}),
+        json!({"deep": []}),
+    ] {
+        let mut article = Article {
+            attributes: object(json!({"meta": meta})),
+            ..Default::default()
+        };
+        let mut translations = article.translations(&settings, &events);
+        assert!(
+            translations
+                .get_translations("meta->deep->field", None)?
+                .is_empty()
+        );
+        translations.set_translation("meta->deep->field", "en", "NEW")?;
+        assert_eq!(
+            translations.get_attribute("meta->deep->field")?,
+            json!("NEW")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn factories_repeat_scalars_zip_lists_and_reject_mismatches() -> Result<()> {
     assert_eq!(
         factory_translations(&["en"], "english")?,

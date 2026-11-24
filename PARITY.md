@@ -126,7 +126,10 @@ the PHP package:
   covers quotes, dots, backslashes, arrows, and SQL-looking keys and values.
 - Invalid stored translation shapes return `Error::InvalidTranslations` instead
   of being silently interpreted as an empty map. This makes corrupt data visible;
-  valid nulls, empty maps, and empty PHP-style arrays remain supported.
+  this also applies to non-object parents of nested translation fields, so setting
+  a locale does not silently overwrite them. Missing parents, valid nulls, empty
+  maps, and empty PHP-style arrays remain supported. Explicit empty-map clearing
+  can still replace invalid data.
 - Missing-key callbacks can suppress expected `Err` results, but the package does not
   catch Rust panics. Callback result types also prevent non-string replacements.
 - The development adapter uses `rusqlite` 0.41 and `libsqlite3-sys` 0.39 or newer,

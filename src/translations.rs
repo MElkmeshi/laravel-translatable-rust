@@ -136,9 +136,27 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         allowed_locales: Option<&[&str]>,
     ) -> Result<Map<String, Value>> {
         self.guard(key)?;
-        let Some(value) = read_path(self.model.translation_attributes(), key) else {
+        let mut parts = key.split("->");
+        let Some(mut value) = self
+            .model
+            .translation_attributes()
+            .get(parts.next().unwrap_or(key))
+        else {
             return Ok(Map::new());
         };
+        for part in parts {
+            match value {
+                Value::Object(attributes) => {
+                    let Some(nested) = attributes.get(part) else {
+                        return Ok(Map::new());
+                    };
+                    value = nested;
+                }
+                Value::Null => return Ok(Map::new()),
+                Value::Array(values) if values.is_empty() => return Ok(Map::new()),
+                _ => return Err(Error::InvalidTranslations(key.into())),
+            }
+        }
         let translations = match value {
             Value::Object(translations) => translations,
             Value::Null => return Ok(Map::new()),

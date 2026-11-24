@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject malformed nested translation parents instead of silently replacing their stored data.
 - JSON-backed model translations with locale selection, filtering, and fallback.
 - Nested fields, getter/setter hooks, events, factories, and presentation views.
 - SQL-backed locale and value scopes, including grouped partial-value searches.
