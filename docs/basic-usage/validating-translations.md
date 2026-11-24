@@ -3,4 +3,4 @@ title: Validating translations
 weight: 6
 ---
 
-If you want to validate an attribute for uniqueness before saving/updating the db, use your application's validator. The PHP [laravel-unique-translation](https://github.com/codezero-be/laravel-unique-translation) extension is not available in Rust.
+Use your application's validator to check translated attributes before saving them. For uniqueness, query the relevant locale's value and exclude the current record when updating. Enforce database constraints where possible so concurrent writes cannot bypass validation.
