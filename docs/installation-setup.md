@@ -3,53 +3,92 @@ title: Installation & setup
 weight: 4
 ---
 
-You can install the package as a Cargo path dependency:
+This private package uses `laravel-rust` 0.1.0 and Rust 1.99+. Do not publish the crate or these guides.
 
 ```toml
 [dependencies]
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
 spatie-translatable = { path = "../laravel-translatable-rust" }
-serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ```
 
 ## Making a model translatable
 
-The required steps to make a model translatable are:
-
-- First, implement `Model` and `HasTranslations` for your model.
-- Next, declare which attributes are translatable using `TRANSLATABLE`.
-- Finally, you should make sure that all translatable attributes are set to the `json`-datatype in your database. If your database doesn't support `json`-columns, use `text`.
-
-Here's an example of a prepared model:
+Use the real model macro and JSON cast. Each translatable column contains a locale map. The two reference methods connect the package to your typed model fields; they do not implement persistence.
 
 ```rust
-use serde::{Deserialize, Serialize};
-use spatie_translatable::{Attributes, HasTranslations, Model};
+use laravel::db::Json;
+use laravel::model::model;
+use spatie_translatable::{Error, HasTranslations, Result, Value};
 
-#[derive(Default, Serialize, Deserialize)]
-struct NewsItem {
-    id: Option<i64>,
-    #[serde(flatten)]
-    attributes: Attributes,
-}
-
-impl Model for NewsItem {
-    const TABLE: &'static str = "news_items";
-    fn id(&self) -> Option<i64> { self.id }
-    fn set_id(&mut self, id: i64) { self.id = Some(id); }
+#[model]
+pub struct NewsItem {
+    pub id: i64,
+    pub name: Json<Value>,
+    pub meta: Json<Value>,
 }
 
 impl HasTranslations for NewsItem {
-    const TRANSLATABLE: &'static [&'static str] = &["name", "description"];
-    fn translation_attributes(&self) -> &Attributes { &self.attributes }
-    fn translation_attributes_mut(&mut self) -> &mut Attributes { &mut self.attributes }
+    const TRANSLATABLE: &'static [&'static str] = &["name", "meta->description"];
+
+    fn translation_attribute(&self, column: &str) -> Option<&Value> {
+        match column {
+            "name" => Some(&self.name.0),
+            "meta" => Some(&self.meta.0),
+            _ => None,
+        }
+    }
+
+    fn translation_attribute_mut(&mut self, column: &str) -> Result<&mut Value> {
+        match column {
+            "name" => Ok(&mut self.name.0),
+            "meta" => Ok(&mut self.meta.0),
+            _ => Err(Error::UnknownColumn(column.into())),
+        }
+    }
 }
 ```
 
-The constant accepts a list of column names, so you can pass as many as you need. For nested JSON fields, use `meta->description`.
-When both `TRANSLATABLE` and `ADDITIONAL_TRANSLATABLE` are present, their values are merged and deduplicated.
+Create JSON columns with a real migration:
 
-Use `Translatable::default()` for settings and your application's `Events` dispatcher.
-Translation methods are available through `news_item.translations(&settings, &events)`.
-Save the model with `models.save(&mut news_item)`.
+```no_run
+use laravel::db::AnyTransaction;
 
-See [the complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) for creating a table and saving your model.
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema().create("news_items", |table| {
+        table.id();
+        table.json("name");
+        table.json("meta");
+    }).await
+}
+```
+
+Register the directory with `Application::configure().with_migrations(laravel::db::migrations!("database/migrations"))`. Run `migrate` before querying the model. The [complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) shows boot, migrations, creates, updates, and reloads.
+
+## Configuration
+
+```rust
+use laravel::{Application, config::Env};
+use spatie_translatable::{Translatable, TranslatableServiceProvider};
+
+let app = Application::configure()
+    .replace_env(Env::default())
+    .with_providers(|providers| { providers.add(TranslatableServiceProvider); })
+    .with_config(|config, _| {
+        config.set(Translatable { locale: "nl".into(), ..Default::default() });
+    })
+    .create();
+```
+
+For request-specific locale changes, clone the settings value rather than the container's shared `Inject` handle:
+
+```no_run
+# use laravel::Application;
+# use spatie_translatable::Translatable;
+# async fn example(app: Application) {
+let mut settings = (*app.resolve::<Translatable>().await).clone();
+settings.locale = "fr".into();
+# }
+```
+
+The framework has no application locale or translator service. `locale` and `app_fallback_locale` belong to this package's typed settings; no configuration values are read from a fictional framework API.

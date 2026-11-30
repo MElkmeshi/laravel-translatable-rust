@@ -1,5 +1,7 @@
 use crate::{Result, Value};
-use contracts::{Config, Runtime, ServiceProvider, instance};
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -74,19 +76,8 @@ impl Translatable {
     }
 
     /// Read a snapshot; call again after changing application configuration.
-    pub fn from_config(config: &dyn Config) -> Result<Self> {
-        let mut settings: Self = serde_json::from_value(
-            config
-                .get("translatable")
-                .unwrap_or_else(|| serde_json::json!({})),
-        )?;
-        if let Some(locale) = config.get("app.locale") {
-            settings.locale = serde_json::from_value(locale)?;
-        }
-        if let Some(locale) = config.get("app.fallback_locale") {
-            settings.app_fallback_locale = serde_json::from_value(locale)?;
-        }
-        Ok(settings)
+    pub fn from_config(config: &Config) -> Self {
+        config.get::<Self>().cloned().unwrap_or_default()
     }
 }
 
@@ -94,18 +85,13 @@ impl Translatable {
 pub struct TranslatableServiceProvider;
 
 impl ServiceProvider for TranslatableServiceProvider {
-    fn register(&self, runtime: &mut dyn Runtime) -> contracts::Result<()> {
-        runtime.config_mut().defaults(
-            "translatable",
-            serde_json::json!({
-                "fallback_any": false,
-                "allow_null_for_translation": false,
-                "allow_empty_string_for_translation": false,
-                "locales": []
-            }),
-        )?;
-        let settings = Translatable::from_config(runtime.config())
-            .map_err(|error| contracts::Error::Invalid(error.to_string()))?;
-        instance(runtime.container_mut(), settings)
+    fn config(&self, config: &mut Config, _env: &Env) {
+        if config.get::<Translatable>().is_none() {
+            config.set(Translatable::default());
+        }
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|app| async move { Ok(Translatable::from_config(app.config())) });
     }
 }

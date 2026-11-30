@@ -1,29 +1,30 @@
-use serde::{Deserialize, Serialize};
-use spatie_translatable::{Attributes, HasTranslations, Model};
+use laravel::db::Json;
+use laravel::model::model;
+use spatie_translatable::{Error, HasTranslations, Result, Value};
 
-#[derive(Default, Debug, Serialize, Deserialize)]
+#[model]
 pub struct NewsItem {
-    pub id: Option<i64>,
-    #[serde(flatten)]
-    pub attributes: Attributes,
-}
-
-impl Model for NewsItem {
-    const TABLE: &'static str = "news_items";
-    fn id(&self) -> Option<i64> {
-        self.id
-    }
-    fn set_id(&mut self, id: i64) {
-        self.id = Some(id);
-    }
+    pub id: i64,
+    pub name: Json<Value>,
+    pub meta: Json<Value>,
 }
 
 impl HasTranslations for NewsItem {
-    const TRANSLATABLE: &'static [&'static str] = &["name", "hello", "body", "meta->description"];
-    fn translation_attributes(&self) -> &Attributes {
-        &self.attributes
+    const TRANSLATABLE: &'static [&'static str] = &["name", "meta->description"];
+
+    fn translation_attribute(&self, column: &str) -> Option<&Value> {
+        match column {
+            "name" => Some(&self.name.0),
+            "meta" => Some(&self.meta.0),
+            _ => None,
+        }
     }
-    fn translation_attributes_mut(&mut self) -> &mut Attributes {
-        &mut self.attributes
+
+    fn translation_attribute_mut(&mut self, column: &str) -> Result<&mut Value> {
+        match column {
+            "name" => Ok(&mut self.name.0),
+            "meta" => Ok(&mut self.meta.0),
+            _ => Err(Error::UnknownColumn(column.into())),
+        }
     }
 }

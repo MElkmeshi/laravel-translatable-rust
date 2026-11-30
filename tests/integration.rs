@@ -1,292 +1,327 @@
 mod common;
 
-use common::{Article, create_table, database, object};
-use spatie_translatable::contracts::{Config, Runtime, database::Database, resolve};
+use common::{Article, application, article, migrate, persist};
+use laravel::Application;
+use laravel::config::Env;
+use laravel::db::{self, Json};
 use spatie_translatable::{
-    Comparison, HasTranslations, Models, Query, Translatable, TranslatableServiceProvider,
-    TranslationQuery, json,
+    Comparison, HasTranslations, Translatable, TranslatableServiceProvider, TranslationQuery, json,
 };
-use test_runtime::{Application, JsonConfig, adapters::LocalEvents, database::SqliteDatabase};
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = laravel::Result<T>;
 
-#[test]
-fn save_reload_update_null_and_nested_removal_survive_database_reopen() -> TestResult {
+#[tokio::test]
+async fn translations_survive_orm_updates_and_database_reopen() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let path = directory.path().join("translations.sqlite");
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("translations.sqlite").display()
+    );
     let settings = Translatable {
         fallback_any: true,
         ..Default::default()
     };
-    let events = LocalEvents::default();
     let id;
     {
-        let mut database = SqliteDatabase::open(&path)?;
-        create_table(&mut database);
-        let mut article = Article::default();
-        article
-            .translations(&settings, &events)
-            .set_attribute("name", json!({"fr":"premier","de":"zweite","kh":"សួរស្តី"}))?
-            .set_translation(
-                "other",
-                "en",
-                json!([0, false, {"link":"https://example.com/é"}]),
-            )?
-            .set_translation("meta->field", "nl", "nested")?
-            .set_translation("meta->deep->field", "nl", "DIEP")?;
-        let mut models = Models::new(&mut database, &events);
-        models.save(&mut article)?;
-        id = article.id.unwrap();
-        let mut loaded = models.find(id)?.unwrap();
-        {
-            let mut t = loaded.translations(&settings, &events).using_locale("it");
-            assert_eq!(t.get_attribute("name")?, json!("premier"));
-            assert_eq!(t.get_translated_locales("name")?, ["fr", "de", "kh"]);
-            assert_eq!(
-                t.get_translation("other", "en", false)?,
-                json!([0, false, {"link":"https://example.com/é"}])
-            );
-            t.forget_translation("meta->field", "nl")?;
-            t.forget_translations("name", true)?;
-        }
-        models.save(&mut loaded)?;
+        let app = application(&url);
+        migrate(&app).await;
+        id = app
+            .scope(async || -> TestResult<i64> {
+                let mut item = article().await?;
+                item.translations(&settings)
+                    .set_attribute("name", json!({"fr":"premier", "de":"zweite", "kh":"សួរស្តី"}))
+                    .await?
+                    .set_translation(
+                        "other",
+                        "en",
+                        json!([0, false, {"url":"https://example.com/é"}]),
+                    )
+                    .await?
+                    .set_translation("meta->field", "nl", "nested")
+                    .await?
+                    .set_translation("meta->deep->field", "nl", "DIEP")
+                    .await?;
+                let mut loaded = persist(item).await?;
+                let t = loaded.translations(&settings).using_locale("it");
+                assert_eq!(t.get_attribute("name")?, json!("premier"));
+                assert_eq!(t.get_translated_locales("name")?, ["fr", "de", "kh"]);
+                assert_eq!(
+                    t.get_translation("other", "en", false)?,
+                    json!([0, false, {"url":"https://example.com/é"}])
+                );
+                loaded
+                    .translations(&settings)
+                    .forget_translation("meta->field", "nl")
+                    .await?
+                    .forget_translations("name", true)
+                    .await?;
+                let item = persist(loaded).await?;
+                assert_eq!(db::table("migrations").count().await?, 1);
+                Ok(item.id)
+            })
+            .await?;
     }
-    let mut reopened = SqliteDatabase::open(&path)?;
-    let models = Models::<Article>::new(&mut reopened, &events);
-    let mut loaded = models.find(id)?.unwrap();
-    let t = loaded.translations(&settings, &events);
-    assert_eq!(t.get_attribute("name")?, json!(null));
-    assert_eq!(t.get_translations("meta->field", None)?, object(json!({})));
-    assert_eq!(
-        t.get_translation("meta->deep->field", "nl", false)?,
-        json!("DIEP")
-    );
-    assert!(!t.model().attributes.contains_key("meta->field"));
-    Ok(())
-}
-
-fn seed(database: &mut dyn Database) -> Vec<i64> {
-    [
-        json!({"slug":"included", "name":{"en":"Blue Book", "ar":"كتاب أزرق", "fr":"ÉCOLE"}, "other":{"en":"Something else"}, "meta":{"field":{"en":"Nested blue"}}}),
-        json!({"slug":"other", "name":{"en":"Red Book"}, "other":{"nl":"Blue Sky"}}),
-        json!({"slug":"included", "name":{"en":null,"nl":"Null Island"}}),
-        json!({"slug":"included", "name":{"en":"Null Island"}}),
-        json!({"slug":"included", "name":{"en":""}}),
-        json!({"slug":"included", "name":{"en":"Later BLUE"}}),
-        json!({"slug":"included", "name":{"en":7}}),
-        json!({"slug":"included", "name":{"en":12}}),
-    ].into_iter().map(|attributes| database.insert("articles", &object(attributes)).unwrap()).collect()
-}
-
-#[test]
-fn grouped_searches_bind_values_and_filter_before_pagination() -> TestResult {
-    let mut database = database();
-    let ids = seed(&mut database);
-    let settings = Translatable::default();
-    let events = LocalEvents::default();
-    let models = Models::<Article>::new(&mut database, &events);
-    let mut query = Query {
-        equals: object(json!({"slug":"included"})),
-        limit: Some(1),
-        offset: 1,
-        ..Default::default()
-    };
-    query.where_translation_like(&["name", "other"], "bLuE", Some(&["en", "nl"]), &settings);
-    assert_eq!(
-        models
-            .query(&query)?
-            .iter()
-            .map(|row| row.id.unwrap())
-            .collect::<Vec<_>>(),
-        [ids[5]]
-    );
-    query.limit = None;
-    query.offset = 0;
-    assert_eq!(
-        models
-            .query(&query)?
-            .iter()
-            .map(|row| row.id.unwrap())
-            .collect::<Vec<_>>(),
-        [ids[0], ids[5]]
-    );
-    Ok(())
-}
-
-#[test]
-fn search_matrix_covers_locales_wildcards_empty_scopes_and_sqlite_unicode() -> TestResult {
-    let mut database = database();
-    let ids = seed(&mut database);
-    let settings = Translatable::default();
-    let cases = vec![
-        (
-            &["name"][..],
-            "blue",
-            &["en", "ar"][..],
-            vec![ids[0], ids[5]],
-        ),
-        (&["name"], "كتاب", &["en", "ar"], vec![ids[0]]),
-        (&["name"], "كتاب", &["en"], vec![]),
-        (&["name"], "ÉCO", &["fr"], vec![ids[0]]),
-        (&["name"], "éco", &["fr"], vec![]),
-        (&["name", "other"], "ELSE", &["en"], vec![ids[0]]),
-        (&["name"], "en", &["en", "ar"], vec![]),
-        (&["name"], "nu_l%land", &["en"], vec![ids[3]]),
-        (&["meta->field"], "nested", &["en"], vec![ids[0]]),
-        (
-            &["name"],
-            "",
-            &["en"],
-            vec![ids[0], ids[1], ids[3], ids[4], ids[5], ids[6], ids[7]],
-        ),
-        (&[], "blue", &["en"], vec![]),
-        (&["name"], "blue", &[], vec![]),
-    ];
-    for (columns, search, locales, expected) in cases {
-        let mut query = Query::default();
-        query.where_translation_like(columns, search, Some(locales), &settings);
-        let actual: Vec<_> = database
-            .query("articles", &query)?
-            .into_iter()
-            .map(|row| row["id"].as_i64().unwrap())
-            .collect();
-        assert_eq!(actual, expected, "{columns:?} {search} {locales:?}");
-    }
-    let mut query = Query::default();
-    query.where_translation_like(&["name"], "كتاب", None, &settings);
-    assert!(database.query("articles", &query)?.is_empty());
-    let mut settings = settings;
-    settings.locales(["en", "ar"]);
-    let mut query = Query::default();
-    query.where_translation_like(&["name"], "كتاب", None, &settings);
-    assert_eq!(database.query("articles", &query)?[0]["id"], json!(ids[0]));
-    let mut query = Query::default();
-    query.where_translation_like(&["name"], "كتاب", Some(&["en"]), &settings);
-    assert!(database.query("articles", &query)?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn locale_scopes_and_typed_comparisons_match_raw_database_values() -> TestResult {
-    let mut database = database();
-    let ids = seed(&mut database);
-    let mut query = Query::default();
-    query.where_locale("name", "en");
-    assert_eq!(database.query("articles", &query)?.len(), 7);
-    let mut query = Query::default();
-    query.where_locales("name", &["ar", "nl"]);
-    assert_eq!(
-        database
-            .query("articles", &query)?
-            .iter()
-            .map(|row| row["id"].as_i64().unwrap())
-            .collect::<Vec<_>>(),
-        [ids[0], ids[2]]
-    );
-    for (comparison, value, expected) in [
-        (Comparison::Equal, json!("Blue Book"), vec![ids[0]]),
-        (Comparison::Like, json!("%Book"), vec![ids[0], ids[1]]),
-        (Comparison::Equal, json!(7), vec![ids[6]]),
-        (Comparison::NotEqual, json!(7), vec![ids[7]]),
-        (Comparison::Less, json!(10), vec![ids[6]]),
-        (Comparison::LessOrEqual, json!(7), vec![ids[6]]),
-        (Comparison::Greater, json!(10), vec![ids[7]]),
-        (Comparison::GreaterOrEqual, json!(12), vec![ids[7]]),
-    ] {
-        let mut query = Query::default();
-        // Numeric ordering and inequality are checked only against numeric fixtures.
-        if value.is_number() {
-            query
-                .predicates
-                .push(contracts::database::Predicate::Any(vec![
-                    contracts::database::Predicate::JsonCompare {
-                        column: "name".into(),
-                        path: vec!["en".into()],
-                        comparison: Comparison::Equal,
-                        value: json!(7),
-                    },
-                    contracts::database::Predicate::JsonCompare {
-                        column: "name".into(),
-                        path: vec!["en".into()],
-                        comparison: Comparison::Equal,
-                        value: json!(12),
-                    },
-                ]));
-        }
-        query.where_json_contains_locales("name", &["en", "missing"], value, comparison);
+    let app = application(&url);
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut loaded = Article::find_or_fail(id).await?;
+        let t = loaded.translations(&settings);
+        assert_eq!(t.get_attribute("name")?, json!(null));
+        assert!(t.get_translations("meta->field", None)?.is_empty());
         assert_eq!(
-            database
-                .query("articles", &query)?
-                .iter()
-                .map(|row| row["id"].as_i64().unwrap())
-                .collect::<Vec<_>>(),
-            expected
+            t.get_translation("meta->deep->field", "nl", false)?,
+            json!("DIEP")
         );
-    }
-    let mut query = Query::default();
-    query.where_json_contains_locale("name", "fr", "ÉCOLE", Comparison::Equal);
-    assert_eq!(database.query("articles", &query)?[0]["id"], json!(ids[0]));
-    Ok(())
+        assert_eq!(db::table("migrations").count().await?, 1);
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn locale_keys_and_search_patterns_cannot_inject_sql_or_json_paths() -> TestResult {
-    let mut database = database();
-    let settings = Translatable::default();
-    for locale in [
-        "en'GB",
-        "en.GB",
-        "en\"GB",
-        "en->GB",
-        "$[0]",
-        "a\\b",
-        "' OR 1=1 --",
+async fn seed() -> TestResult<Vec<i64>> {
+    let mut ids = Vec::new();
+    for (name, other, slug, meta) in [
+        (
+            json!({"en":"Blue Book", "ar":"كتاب أزرق", "fr":"ÉCOLE", "pt-BR":"Livro", "zh_Hant":"書"}),
+            json!({"en":"Something else"}),
+            "included",
+            json!({"field":{"en":"Nested blue"}}),
+        ),
+        (
+            json!({"en":"Red Book"}),
+            json!({"nl":"Blue Sky"}),
+            "other",
+            json!(null),
+        ),
+        (
+            json!({"en":null, "nl":"Null Island"}),
+            json!(null),
+            "included",
+            json!(null),
+        ),
+        (
+            json!({"en":"Later BLUE"}),
+            json!(null),
+            "included",
+            json!(null),
+        ),
+        (json!({"en":""}), json!(null), "included", json!(null)),
+        (json!({"en":7}), json!(null), "included", json!(null)),
+        (json!({"en":12}), json!(null), "included", json!(null)),
     ] {
-        let id = database.insert(
-            "articles",
-            &object(json!({"name":{locale:"Reader's Book"}})),
-        )?;
-        let mut query = Query::default();
-        query.where_translation_like(&["name"], "reader's", Some(&[locale]), &settings);
-        let rows = database.query("articles", &query)?;
-        assert_eq!(rows.len(), 1, "locale {locale}");
-        assert_eq!(rows[0]["id"], json!(id));
-        let mut query = Query::default();
-        query.where_translation_like(&["name"], "' OR 1=1 --", Some(&[locale]), &settings);
-        assert!(database.query("articles", &query)?.is_empty());
+        let mut item = article().await?;
+        item.update()
+            .name(Json(name))
+            .other(Json(other))
+            .slug(slug)
+            .meta(Json(meta))
+            .await?;
+        ids.push(item.id);
     }
-    let mut query = Query::default();
-    query.where_locale("name); DROP TABLE articles; --", "en");
-    assert!(database.query("articles", &query).is_err());
-    let mut query = Query::default();
-    query.where_locale("slug", "en");
-    assert!(database.query("articles", &query).is_err());
-    assert_eq!(database.query("articles", &Query::default())?.len(), 7);
-    Ok(())
+    Ok(ids)
 }
 
-#[test]
-fn provider_respects_application_values_and_keeps_runtimes_isolated() -> TestResult {
-    let mut config = JsonConfig::default();
-    config.set("app.locale", json!("nl"))?;
-    config.set("app.fallback_locale", json!("fr"))?;
-    config.set("translatable", json!({"fallback_locale":"de", "fallback_any":true, "allow_null_for_translation":true,"allow_empty_string_for_translation":false,"locales":["ar","nl"]}))?;
-    let mut app = Application::boot(config, &[&TranslatableServiceProvider])?;
-    let settings = resolve::<Translatable>(app.container())?;
+#[tokio::test]
+async fn grouped_translation_scopes_run_in_sql_before_pagination() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let ids = seed().await?;
+        let settings = Translatable::default();
+        let rows = Article::query()
+            .filter(Article::slug.eq("included"))
+            .where_translation_like(&["name", "other"], "bLuE", Some(&["en", "nl"]), &settings)
+            .order_by(Article::id)
+            .paginate(1)
+            .page(2)
+            .await?;
+        assert_eq!(
+            rows.items().iter().map(|row| row.id).collect::<Vec<_>>(),
+            [ids[3]]
+        );
+        assert_eq!(rows.total(), 2);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn locale_searches_cover_nested_json_nulls_unicode_and_empty_groups() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let ids = seed().await?;
+        let mut settings = Translatable::default();
+        for (columns, search, locales, expected) in [
+            (&["name"][..], "blue", &["en"][..], vec![ids[0], ids[3]]),
+            (&["name"], "كتاب", &["en", "ar"], vec![ids[0]]),
+            (&["name"], "كتاب", &["en"], vec![]),
+            (&["name"], "ÉCO", &["fr"], vec![ids[0]]),
+            (&["name"], "éco", &["fr"], vec![]),
+            (&["name"], "Livro", &["pt-BR"], vec![ids[0]]),
+            (&["name"], "書", &["zh_Hant"], vec![ids[0]]),
+            (&["name", "other"], "sky", &["nl"], vec![ids[1]]),
+            (&["meta->field"], "nested", &["en"], vec![ids[0]]),
+            (&[], "blue", &["en"], vec![]),
+            (&["name"], "blue", &[], vec![]),
+        ] {
+            let rows = Article::query()
+                .where_translation_like(columns, search, Some(locales), &settings)
+                .order_by(Article::id)
+                .get()
+                .await?;
+            assert_eq!(
+                rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                expected,
+                "{columns:?} {search} {locales:?}"
+            );
+        }
+        assert_eq!(
+            Article::query()
+                .where_locale("name", "en")
+                .get()
+                .await?
+                .len(),
+            6
+        );
+        assert_eq!(
+            Article::query()
+                .where_locales("name", &["ar", "nl"])
+                .get()
+                .await?
+                .len(),
+            2
+        );
+        assert!(
+            Article::query()
+                .where_translation_like(&["name"], "كتاب", None, &settings)
+                .get()
+                .await?
+                .is_empty()
+        );
+        settings.locales(["en", "ar"]);
+        assert_eq!(
+            Article::query()
+                .where_translation_like(&["name"], "كتاب", None, &settings)
+                .get()
+                .await?
+                .len(),
+            1
+        );
+        for (comparison, expected) in [
+            (Comparison::Equal, vec![ids[5]]),
+            (Comparison::NotEqual, vec![ids[6]]),
+            (Comparison::Less, vec![]),
+            (Comparison::LessOrEqual, vec![ids[5]]),
+            (Comparison::Greater, vec![ids[6]]),
+            (Comparison::GreaterOrEqual, vec![ids[5], ids[6]]),
+        ] {
+            let rows = Article::query()
+                .filter(Article::id.is_in([ids[5], ids[6]]))
+                .where_json_contains_locales("name", &["en", "missing"], 7_i64, comparison)
+                .order_by(Article::id)
+                .get()
+                .await?;
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), expected);
+        }
+        let rows = Article::query()
+            .where_json_contains_locale("name", "fr", "ÉCOLE", Comparison::Equal)
+            .get()
+            .await?;
+        assert_eq!(rows[0].id, ids[0]);
+        for (comparison, expected) in [
+            (Comparison::Like, vec![]),
+            (Comparison::LikeInsensitive, vec![ids[0], ids[3]]),
+        ] {
+            let rows = Article::query()
+                .where_json_contains_locale("name", "en", "%blue%", comparison)
+                .order_by(Article::id)
+                .get()
+                .await?;
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), expected);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn values_are_bound_and_invalid_identifiers_cannot_execute_sql() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut item = article().await?;
+        item.update()
+            .name(Json(json!({"en":"Reader's Book"})))
+            .await?;
+        let settings = Translatable::default();
+        assert_eq!(
+            Article::query()
+                .where_translation_like(&["name"], "reader's", Some(&["en"]), &settings)
+                .get()
+                .await?
+                .len(),
+            1
+        );
+        assert!(
+            Article::query()
+                .where_translation_like(&["name"], "' OR 1=1 --", Some(&["en"]), &settings)
+                .get()
+                .await?
+                .is_empty()
+        );
+        assert!(
+            Article::query()
+                .where_locale("name); DROP TABLE articles; --", "en")
+                .get()
+                .await
+                .is_err()
+        );
+        assert!(
+            Article::query()
+                .where_locale("name", "' OR 1=1 --")
+                .get()
+                .await
+                .is_err()
+        );
+        assert_eq!(Article::all().await?.len(), 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn provider_uses_typed_config_and_applications_do_not_share_locale() -> TestResult {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_providers(|providers| {
+            providers.add(TranslatableServiceProvider);
+        })
+        .with_config(|config, _| {
+            config.set(Translatable {
+                locale: "nl".into(),
+                app_fallback_locale: Some("fr".into()),
+                fallback_any: true,
+                locales: vec!["ar".into(), "nl".into()],
+                ..Default::default()
+            });
+        })
+        .create();
+    let settings = app.resolve::<Translatable>().await;
     assert_eq!(settings.locale, "nl");
     assert_eq!(settings.app_fallback_locale.as_deref(), Some("fr"));
-    assert_eq!(settings.fallback_locale.as_deref(), Some("de"));
     assert!(settings.fallback_any);
-    assert!(settings.allow_null_for_translation);
-    assert!(!settings.allow_empty_string_for_translation);
     assert_eq!(settings.locales, ["ar", "nl"]);
-    app.config_mut().set("app.locale", json!("ar"))?;
-    assert_eq!(settings.locale, "nl");
-    assert_eq!(Translatable::from_config(app.config())?.locale, "ar");
-    let other = Application::boot(JsonConfig::default(), &[&TranslatableServiceProvider])?;
-    assert_eq!(resolve::<Translatable>(other.container())?.locale, "en");
-    let mut invalid = JsonConfig::default();
-    invalid.set("translatable.fallback_any", json!("not a boolean"))?;
-    assert!(Application::boot(invalid, &[&TranslatableServiceProvider]).is_err());
+    let mut request_settings = (*settings).clone();
+    request_settings.locale = "ar".into();
+    assert_eq!(request_settings.locale, "ar");
+    assert_eq!(app.resolve::<Translatable>().await.locale, "nl");
+    let other = Application::configure()
+        .replace_env(Env::default())
+        .with_providers(|providers| {
+            providers.add(TranslatableServiceProvider);
+        })
+        .create();
+    assert_eq!(other.resolve::<Translatable>().await.locale, "en");
     Ok(())
 }

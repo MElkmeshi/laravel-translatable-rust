@@ -2,7 +2,7 @@
 name = "spatie-translatable"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.99"
 description = "JSON-backed model translations"
 license = "MIT"
 authors = ["Spatie <info@spatie.be>"]
@@ -13,37 +13,18 @@ keywords = ["spatie", "translations", "localization"]
 categories = ["localization"]
 publish = false
 
-[workspace]
-members = ["integration/crates/contracts", "integration/crates/standin"]
-resolver = "3"
-
-[workspace.package]
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.89"
-license = "MIT"
-publish = false
-
-[workspace.dependencies]
+[dependencies]
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 
-[workspace.lints.rust]
-unsafe_code = "forbid"
-
-[dependencies]
-contracts = { package = "spatie-laravel-contracts", path = "integration/crates/contracts" }
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-
 [dev-dependencies]
-test_runtime = { package = "spatie-laravel-standin", path = "integration/crates/standin" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
 
 [profile.release]
 lto = "thin"

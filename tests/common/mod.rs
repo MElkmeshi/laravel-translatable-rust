@@ -1,47 +1,58 @@
 #![allow(dead_code)]
 
-use serde::{Deserialize, Serialize};
-use spatie_translatable::contracts::database::{Column, ColumnType, Database, Table};
-use spatie_translatable::{Attributes, HasTranslations, Model, Result, Translatable, Value, json};
-use test_runtime::database::SqliteDatabase;
+use laravel::Application;
+use laravel::config::{Env, database::ConnectionConfig};
+use laravel::db::{self, Json};
+use laravel::model::model;
+use laravel::testing::MakesConsoleRequests;
+use spatie_translatable::{Error, HasTranslations, Result, Translatable, Value, json};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[model]
 pub struct Article {
-    pub id: Option<i64>,
-    #[serde(flatten)]
-    pub attributes: Attributes,
-    #[serde(skip)]
-    pub fallback: Option<String>,
-    #[serde(skip)]
-    pub disable_fallback: bool,
-}
-
-impl Model for Article {
-    const TABLE: &'static str = "articles";
-    fn id(&self) -> Option<i64> {
-        self.id
-    }
-    fn set_id(&mut self, id: i64) {
-        self.id = Some(id);
-    }
+    pub id: i64,
+    pub name: Json<Value>,
+    pub other: Json<Value>,
+    pub mutated: Json<Value>,
+    pub derived: Json<Value>,
+    pub meta: Json<Value>,
+    pub slug: String,
 }
 
 impl HasTranslations for Article {
     const TRANSLATABLE: &'static [&'static str] = &["name", "other", "mutated", "derived"];
     const ADDITIONAL_TRANSLATABLE: &'static [&'static str] =
         &["name", "meta->field", "meta->deep->field"];
-    fn translation_attributes(&self) -> &Attributes {
-        &self.attributes
+
+    fn translation_attribute(&self, column: &str) -> Option<&Value> {
+        match column {
+            "name" => Some(&self.name.0),
+            "other" => Some(&self.other.0),
+            "mutated" => Some(&self.mutated.0),
+            "derived" => Some(&self.derived.0),
+            "meta" => Some(&self.meta.0),
+            _ => None,
+        }
     }
-    fn translation_attributes_mut(&mut self) -> &mut Attributes {
-        &mut self.attributes
+
+    fn translation_attribute_mut(&mut self, column: &str) -> Result<&mut Value> {
+        match column {
+            "name" => Ok(&mut self.name.0),
+            "other" => Ok(&mut self.other.0),
+            "mutated" => Ok(&mut self.mutated.0),
+            "derived" => Ok(&mut self.derived.0),
+            "meta" => Ok(&mut self.meta.0),
+            _ => Err(Error::UnknownColumn(column.into())),
+        }
     }
+
     fn get_fallback_locale(&self) -> Option<&str> {
-        self.fallback.as_deref()
+        self.slug.strip_prefix("fallback:")
     }
+
     fn use_fallback_locale(&self) -> bool {
-        !self.disable_fallback
+        self.slug != "no-fallback"
     }
+
     fn mutate_translation(
         &mut self,
         key: &str,
@@ -52,17 +63,18 @@ impl HasTranslations for Article {
         match key {
             "mutated" => Ok(json!(format!("{}!", value.as_str().unwrap()))),
             "derived" => {
-                self.attributes.insert("slug".into(), json!(locale));
+                self.slug = locale.into();
                 Ok(json!(format!(
                     "{} {}",
                     value.as_str().unwrap(),
-                    self.attributes["name"][locale].as_str().unwrap()
+                    self.name.0[locale].as_str().unwrap_or_default()
                 )))
             }
             "meta->deep->field" => Ok(json!(value.as_str().unwrap().to_lowercase())),
             _ => Ok(value),
         }
     }
+
     fn access_translation(&self, key: &str, value: Value) -> Result<Value> {
         match key {
             "mutated" => Ok(json!(format!(
@@ -75,34 +87,50 @@ impl HasTranslations for Article {
     }
 }
 
-pub fn object(value: Value) -> Attributes {
-    value.as_object().unwrap().clone()
-}
-
-pub fn database() -> SqliteDatabase {
-    let mut database = SqliteDatabase::memory().unwrap();
-    create_table(&mut database);
-    database
-}
-
-pub fn create_table(database: &mut dyn Database) {
-    database
-        .create_table(&Table {
-            name: Article::TABLE.into(),
-            columns: ["name", "other", "mutated", "derived", "meta"]
-                .into_iter()
-                .map(|name| Column {
-                    name: name.into(),
-                    kind: ColumnType::Json,
-                    nullable: true,
-                })
-                .chain([Column {
-                    name: "slug".into(),
-                    kind: ColumnType::Text,
-                    nullable: true,
-                }])
-                .collect(),
-            unique: vec![],
+pub fn application(url: &str) -> Application {
+    let url = url.to_owned();
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            let mut connection = ConnectionConfig::new(url);
+            connection.max_connections = 1;
+            config.database.default = "test".into();
+            config.database.add_connection("test", connection);
         })
-        .unwrap();
+        .with_migrations(migrations())
+        .create()
+}
+
+pub fn migrations() -> db::Migrations {
+    db::migrations!("tests/migrations")
+}
+
+pub async fn migrate(app: &Application) {
+    app.command("migrate --force").await.assert_successful();
+}
+
+pub async fn article() -> laravel::Result<Article> {
+    Article::create()
+        .name(Json(Value::Null))
+        .other(Json(Value::Null))
+        .mutated(Json(Value::Null))
+        .derived(Json(Value::Null))
+        .meta(Json(Value::Null))
+        .slug("included")
+        .await
+}
+
+/// Persist the edited columns with the real ORM update builder, not a package repository.
+pub async fn persist(edited: Article) -> laravel::Result<Article> {
+    let mut stored = Article::find_or_fail(edited.id).await?;
+    stored
+        .update()
+        .name(edited.name)
+        .other(edited.other)
+        .mutated(edited.mutated)
+        .derived(edited.derived)
+        .meta(edited.meta)
+        .slug(edited.slug)
+        .await?;
+    Ok(stored)
 }

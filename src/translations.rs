@@ -1,14 +1,16 @@
 use crate::{Attributes, Error, Map, MissingTranslation, Model, Result, Translatable, Value};
-use contracts::{Event, Events};
+use laravel::event;
 use serde::{Deserialize, Serialize};
 
 /// Model-owned JSON attributes and extension hooks, in place of magic properties.
-pub trait HasTranslations: Model {
+pub trait HasTranslations: Model + Serialize {
     const TRANSLATABLE: &'static [&'static str];
     const ADDITIONAL_TRANSLATABLE: &'static [&'static str] = &[];
 
-    fn translation_attributes(&self) -> &Attributes;
-    fn translation_attributes_mut(&mut self) -> &mut Attributes;
+    /// Return the JSON value of a declared model column, without applying accessors.
+    fn translation_attribute(&self, column: &str) -> Option<&Value>;
+    /// Return a mutable JSON column. Unknown columns must return `UnknownColumn`.
+    fn translation_attribute_mut(&mut self, column: &str) -> Result<&mut Value>;
 
     /// Merge declarations in order, removing duplicates. Override for dynamic schemas.
     fn get_translatable_attributes(&self) -> Vec<&str> {
@@ -44,15 +46,11 @@ pub trait HasTranslations: Model {
         Ok(value)
     }
 
-    fn translations<'a>(
-        &'a mut self,
-        settings: &'a Translatable,
-        events: &'a dyn Events,
-    ) -> Translations<'a, Self>
+    fn translations<'a>(&'a mut self, settings: &'a Translatable) -> Translations<'a, Self>
     where
         Self: Sized,
     {
-        Translations::new(self, settings, events)
+        Translations::new(self, settings)
     }
 }
 
@@ -65,24 +63,18 @@ pub struct TranslationHasBeenSetEvent {
     pub new_value: Value,
 }
 
-impl TranslationHasBeenSetEvent {
-    pub const NAME: &'static str = "translatable.translation_has_been_set";
-}
-
 /// A mutable view of one model with request-local locale and settings.
 pub struct Translations<'a, M> {
     model: &'a mut M,
     settings: &'a Translatable,
-    events: &'a dyn Events,
     locale: Option<String>,
 }
 
 impl<'a, M: HasTranslations> Translations<'a, M> {
-    pub fn new(model: &'a mut M, settings: &'a Translatable, events: &'a dyn Events) -> Self {
+    pub fn new(model: &'a mut M, settings: &'a Translatable) -> Self {
         Self {
             model,
             settings,
-            events,
             locale: None,
         }
     }
@@ -139,8 +131,7 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         let mut parts = key.split("->");
         let Some(mut value) = self
             .model
-            .translation_attributes()
-            .get(parts.next().unwrap_or(key))
+            .translation_attribute(parts.next().unwrap_or(key))
         else {
             return Ok(Map::new());
         };
@@ -242,8 +233,7 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
             .expect("split always contains a part");
         let mut translation = if self
             .model
-            .translation_attributes()
-            .get(base)
+            .translation_attribute(base)
             .is_none_or(Value::is_null)
         {
             Value::Null
@@ -287,34 +277,36 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         self.get_translation(key, locale, false)
     }
 
-    /// Ordinary fields pass through unchanged; translated fields use this view's locale.
+    /// Exposed JSON fields pass through unchanged; translated fields use this view's locale.
     pub fn get_attribute(&self, key: &str) -> Result<Value> {
         if self.is_translatable_attribute(key) {
             self.get_translation(key, self.get_locale(), self.model.use_fallback_locale())
         } else {
-            Ok(read_path(self.model.translation_attributes(), key)
+            Ok(read_model_path(self.model, key)
                 .cloned()
                 .unwrap_or(Value::Null))
         }
     }
 
-    pub fn set_attribute(&mut self, key: &str, value: impl Into<Value>) -> Result<&mut Self> {
+    pub async fn set_attribute(&mut self, key: &str, value: impl Into<Value>) -> Result<&mut Self> {
         let value = value.into();
         if !self.is_translatable_attribute(key) {
-            write_path(self.model.translation_attributes_mut(), key, value);
+            write_model_path(self.model, key, value)?;
             return Ok(self);
         }
         match value {
-            Value::Object(translations) => self.set_translations(key, translations),
-            Value::Array(values) if values.is_empty() => self.set_translations(key, Map::new()),
+            Value::Object(translations) => self.set_translations(key, translations).await,
+            Value::Array(values) if values.is_empty() => {
+                self.set_translations(key, Map::new()).await
+            }
             value => {
                 let locale = self.get_locale().to_owned();
-                self.set_translation(key, &locale, value)
+                self.set_translation(key, &locale, value).await
             }
         }
     }
 
-    pub fn set_translation(
+    pub async fn set_translation(
         &mut self,
         key: &str,
         locale: &str,
@@ -330,11 +322,7 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
             .model
             .mutate_translation(key, locale, value.into(), self.settings)?;
         translations.insert(locale.into(), value.clone());
-        write_path(
-            self.model.translation_attributes_mut(),
-            key,
-            Value::Object(translations),
-        );
+        write_model_path(self.model, key, Value::Object(translations))?;
         let payload = TranslationHasBeenSetEvent {
             model: serde_json::to_value(&*self.model)?,
             key: key.into(),
@@ -342,74 +330,63 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
             old_value,
             new_value: value,
         };
-        self.events.dispatch(&Event {
-            name: TranslationHasBeenSetEvent::NAME.into(),
-            payload: serde_json::to_value(payload)?,
-        })?;
+        event::dispatch(payload).await?;
         Ok(self)
     }
 
     /// Merge locale values; an empty map clears this field, including nested fields.
-    pub fn set_translations(
+    pub async fn set_translations(
         &mut self,
         key: &str,
         translations: Map<String, Value>,
     ) -> Result<&mut Self> {
         self.guard(key)?;
         if translations.is_empty() {
-            write_path(
-                self.model.translation_attributes_mut(),
-                key,
-                Value::Object(Map::new()),
-            );
+            write_model_path(self.model, key, Value::Object(Map::new()))?;
         } else {
             for (locale, value) in translations {
-                self.set_translation(key, &locale, value)?;
+                self.set_translation(key, &locale, value).await?;
             }
         }
         Ok(self)
     }
 
-    pub fn replace_translations(
+    pub async fn replace_translations(
         &mut self,
         key: &str,
         translations: Map<String, Value>,
     ) -> Result<&mut Self> {
-        self.forget_translations(key, false)?;
-        self.set_translations(key, translations)
+        self.forget_translations(key, false).await?;
+        self.set_translations(key, translations).await
     }
 
-    pub fn forget_translation(&mut self, key: &str, locale: &str) -> Result<&mut Self> {
+    pub async fn forget_translation(&mut self, key: &str, locale: &str) -> Result<&mut Self> {
         let mut translations = self.get_translations(key, None)?;
         translations.shift_remove(locale);
-        write_path(
-            self.model.translation_attributes_mut(),
-            key,
-            Value::Object(Map::new()),
-        );
-        self.set_translations(key, translations)
+        write_model_path(self.model, key, Value::Object(Map::new()))?;
+        self.set_translations(key, translations).await
     }
 
     /// Like PHP, removal replays setters/events for the translations retained.
-    pub fn forget_translations(&mut self, key: &str, as_null: bool) -> Result<&mut Self> {
+    pub async fn forget_translations(&mut self, key: &str, as_null: bool) -> Result<&mut Self> {
         self.guard(key)?;
         for locale in self.get_translated_locales(key)? {
-            self.forget_translation(key, &locale)?;
+            self.forget_translation(key, &locale).await?;
         }
         if as_null {
-            write_path(self.model.translation_attributes_mut(), key, Value::Null);
+            write_model_path(self.model, key, Value::Null)?;
         }
         Ok(self)
     }
 
-    pub fn forget_all_translations(&mut self, locale: &str) -> Result<&mut Self> {
+    pub async fn forget_all_translations(&mut self, locale: &str) -> Result<&mut Self> {
         let keys: Vec<_> = self
             .get_translatable_attributes()
             .into_iter()
             .map(str::to_owned)
             .collect();
         for key in keys {
-            self.forget_translation(&key, locale)?;
+            self.forget_translation(&key, locale).await?;
         }
         Ok(self)
     }
@@ -419,7 +396,7 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         let mut attributes = serde_json::to_value(&*self.model)?
             .as_object()
             .cloned()
-            .ok_or_else(|| contracts::Error::Invalid("models must serialize as objects".into()))?;
+            .ok_or(Error::InvalidModel)?;
         for key in self.get_translatable_attributes() {
             let translations = self
                 .get_translations(key, None)?
@@ -436,7 +413,7 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         let mut attributes = serde_json::to_value(&*self.model)?
             .as_object()
             .cloned()
-            .ok_or_else(|| contracts::Error::Invalid("models must serialize as objects".into()))?;
+            .ok_or(Error::InvalidModel)?;
         for key in self.get_translatable_attributes() {
             write_path(&mut attributes, key, self.get_attribute(key)?);
         }
@@ -444,13 +421,31 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
     }
 }
 
-fn read_path<'a>(attributes: &'a Attributes, key: &str) -> Option<&'a Value> {
+fn read_model_path<'a>(model: &'a impl HasTranslations, key: &str) -> Option<&'a Value> {
     let mut parts = key.split("->");
-    let mut value = attributes.get(parts.next()?)?;
+    let mut value = model.translation_attribute(parts.next()?)?;
     for part in parts {
         value = value.as_object()?.get(part)?;
     }
     Some(value)
+}
+
+fn write_model_path(model: &mut impl HasTranslations, key: &str, value: Value) -> Result<()> {
+    let (column, path) = key.split_once("->").unwrap_or((key, ""));
+    let target = model.translation_attribute_mut(column)?;
+    if path.is_empty() {
+        *target = value;
+    } else {
+        if !target.is_object() {
+            *target = Value::Object(Map::new());
+        }
+        write_path(
+            target.as_object_mut().expect("converted to object"),
+            path,
+            value,
+        );
+    }
+    Ok(())
 }
 
 fn write_path(attributes: &mut Attributes, key: &str, value: Value) {

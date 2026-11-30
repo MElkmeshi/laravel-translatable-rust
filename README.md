@@ -1,110 +1,68 @@
-# A trait to make Eloquent models translatable
+# JSON translations for models
 
-[![Tests](https://img.shields.io/github/actions/workflow/status/spatie/laravel-translatable-rust/ci.yml?branch=main&style=flat-square)](https://github.com/spatie/laravel-translatable-rust/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE.md)
+Private integration package for `laravel-rust` 0.1.0. Keep this repository and its documentation private. Publishing is disabled.
 
-This package contains a trait `HasTranslations` to make models translatable.
-Translations are stored as JSON. There is no extra table needed to hold them.
-
-## Support us
-
-[<img src="https://spatie.be/github-ad-image/laravel-translatable.jpg" alt="Support Spatie's open source work" width="419px" />](https://spatie.be/github-ad-click/laravel-translatable)
-
-We invest a lot of resources into creating [best in class open source packages](https://spatie.be/open-source). You can support us by [buying one of our paid products](https://spatie.be/open-source/support-us).
-
-We highly appreciate you sending us a postcard from your hometown, mentioning which of our package(s) you are using. You'll find our address on [our contact page](https://spatie.be/about-us). We publish all received postcards on [our virtual postcard wall](https://spatie.be/open-source/postcards).
+`HasTranslations` adds locale maps, fallbacks, nested JSON fields, and translation scopes to real framework models. Translations live in ordinary JSON columns, with no extra translation table.
 
 ## Installation
 
-Requires Rust 1.89 or newer. This package is not published to crates.io. Use a local path dependency:
+Requires Rust 1.99 or newer and a C compiler for SQLite. Use a local path dependency:
 
 ```toml
 [dependencies]
+laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
 spatie-translatable = { path = "../laravel-translatable-rust" }
+serde_json = "1"
 ```
 
-See [installation and setup](docs/installation-setup.md).
+Declare your model with `#[laravel::model::model]`, use `laravel::db::Json<serde_json::Value>` columns, and implement `HasTranslations` to expose references to those columns. See [installation and setup](docs/installation-setup.md) for the complete model.
 
 ## Usage
 
-```rust
-use serde::{Deserialize, Serialize};
-use spatie_translatable::{Attributes, HasTranslations, Model, Translatable, json};
-use test_runtime::adapters::LocalEvents;
+Run mutations inside a framework request, command, or `Application::scope`. Setters are async because they await the real event dispatcher.
 
-#[derive(Default, Serialize, Deserialize)]
-struct NewsItem {
-    id: Option<i64>,
-    #[serde(flatten)]
-    attributes: Attributes,
-}
+```no_run
+# mod support { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/support/mod.rs")); }
+# use support::NewsItem;
+use spatie_translatable::{HasTranslations, Translatable, TranslationQuery, json};
 
-impl Model for NewsItem {
-    const TABLE: &'static str = "news_items";
-    fn id(&self) -> Option<i64> { self.id }
-    fn set_id(&mut self, id: i64) { self.id = Some(id); }
-}
+# async fn example(mut item: NewsItem) -> laravel::Result<()> {
+let settings = Translatable { locale: "nl".into(), ..Default::default() };
+let mut draft = item.clone();
+draft.translations(&settings)
+    .set_translation("name", "en", "Name in English").await?
+    .set_translation("name", "nl", "Naam in het Nederlands").await?;
 
-impl HasTranslations for NewsItem {
-    const TRANSLATABLE: &'static [&'static str] = &["name"];
-    fn translation_attributes(&self) -> &Attributes { &self.attributes }
-    fn translation_attributes_mut(&mut self) -> &mut Attributes { &mut self.attributes }
-}
+item.update().name(draft.name).await?;
+let mut loaded = NewsItem::find_or_fail(item.id).await?;
+assert_eq!(loaded.translations(&settings).get_attribute("name")?, json!("Naam in het Nederlands"));
 
-# use spatie_translatable::{Models, contracts::database::{Column, ColumnType, Database, Table}};
-# use test_runtime::database::SqliteDatabase;
-# let mut database = SqliteDatabase::memory()?;
-# database.create_table(&Table { name: "news_items".into(), columns: vec![Column { name: "name".into(), kind: ColumnType::Json, nullable: true }], unique: vec![] })?;
-# let mut settings = Translatable::default();
-# let events = LocalEvents::default();
-# let mut models = Models::<NewsItem>::new(&mut database, &events);
-let mut news_item = NewsItem::default();
-news_item.translations(&settings, &events)
-    .set_translation("name", "en", "Name in English")?
-    .set_translation("name", "nl", "Naam in het Nederlands")?;
-models.save(&mut news_item)?;
-
-# let name =
-news_item.translations(&settings, &events).get_attribute("name")?; // Name in English
-# assert_eq!(name, json!("Name in English"));
-# let name =
-news_item.translations(&settings, &events).get_translation("name", "nl", true)?; // Naam in het Nederlands
-# assert_eq!(name, json!("Naam in het Nederlands"));
-
-settings.locale = "nl".into();
-# let name =
-news_item.translations(&settings, &events).get_attribute("name")?; // Naam in het Nederlands
-# assert_eq!(name, json!("Naam in het Nederlands"));
-# assert_eq!(models.find(news_item.id.unwrap())?.unwrap().attributes["name"]["en"], "Name in English");
-# Ok::<(), spatie_translatable::Error>(())
+let matches = NewsItem::query()
+    .where_translation_like(&["name"], "English", Some(&["en"]), &settings)
+    .get().await?;
+# Ok(()) }
 ```
 
-Changes live on the model. Save with the contract's `Models::save`; a translation
-setter does not write to the database. See the runnable
-[`news` example](examples/news.rs) for schema creation, persistence, and querying.
+Setters change model fields, not the database. Edit a clone, then pass its changed JSON columns to the original model's typed `update()` builder. The framework compares against the original model, so updating an already-mutated field to its own value would not persist the change. Creates can take locale maps directly through `Json(json!({...}))`.
 
-Start with [installation and setup](docs/installation-setup.md), then
-[getting and setting translations](docs/basic-usage/getting-and-settings-translations.md).
-The [guide index](docs/_index.md) lists all pages.
-See [PHP API differences and adapter requirements](PARITY.md) if you're coming from the PHP package.
+The runnable [`news` example](examples/news.rs) boots the application, runs a real migration, creates and updates a model, reloads it, and queries its translations.
+
+## Locale and framework limits
+
+The framework has no localization subsystem. Set `Translatable.locale` and `app_fallback_locale` explicitly, or use a per-view `using_locale("nl")`. The optional `TranslatableServiceProvider` registers typed settings in the real container. It does not invent `app.locale` or a global locale facade.
+
+SQLite is enabled and tested. Query scopes use the framework's JSON path grammar and typed SQL bindings. Locale identifiers used in queries should be application-approved language tags such as `en`, `nl`, or `pt-BR`, not arbitrary JSON keys containing path operators. Other database drivers are not verified here. See [integration differences](PARITY.md).
 
 ## Testing
 
-Use Rust 1.89 or newer:
-
 ```sh
 ./scripts/check
-cargo +1.89.0 test --locked --workspace --all-targets
-cargo +1.89.0 test --locked --workspace --doc
 cargo run --locked --example news
 ```
 
-Install `cargo-audit` and `cargo-machete` with `cargo install --locked cargo-audit cargo-machete`,
-then run `./scripts/audit` for vulnerability and unused-dependency checks.
-The checks include rustfmt, Clippy with warnings denied, tests, executable Markdown,
-and rustdoc with warnings denied.
+Tests use the actual application, model macro, JSON casts, migration runner, SQLite database, query builder, event listeners, and service provider. They cover database reopen, locale and fallback behavior, nested writes, SQL filtering and pagination, and listener failures. No stand-in framework remains.
 
-See [all quality checks](docs/testing.md).
+CI runs the same checks on Linux, macOS, and Windows, plus Rust 1.99 and dependency audits. See [testing](docs/testing.md) and the [guide index](docs/_index.md).
 
 ## Changelog
 

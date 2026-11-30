@@ -7,10 +7,10 @@ mod translations;
 pub use config::{
     MissingTranslation, MissingTranslationCallback, Translatable, TranslatableServiceProvider,
 };
-pub use contracts;
-pub use contracts::database::{Attributes, Comparison, Model, Models, Query};
-pub use query::TranslationQuery;
+pub use laravel::model::Model;
+pub use query::{Comparison, TranslationQuery};
 pub use serde_json::{Map, Value, json};
+pub type Attributes = Map<String, Value>;
 pub use translations::{
     HasTranslations, TranslationHasBeenSetEvent, Translations, factory_translations,
 };
@@ -28,10 +28,20 @@ pub enum Error {
     InvalidTranslations(String),
     #[error("factory locale and value counts differ ({locales} locales, {values} values)")]
     FactoryLengthMismatch { locales: usize, values: usize },
-    #[error(transparent)]
-    Framework(#[from] contracts::Error),
+    #[error("{0}")]
+    Framework(laravel::Error),
+    #[error("unknown JSON column `{0}`")]
+    UnknownColumn(String),
+    #[error("models must serialize as objects")]
+    InvalidModel,
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+}
+
+impl From<laravel::Error> for Error {
+    fn from(error: laravel::Error) -> Self {
+        Self::Framework(error)
+    }
 }
 
 #[cfg(doctest)]

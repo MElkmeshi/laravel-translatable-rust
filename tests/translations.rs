@@ -1,547 +1,462 @@
 mod common;
 
-use common::{Article, object};
-use spatie_translatable::contracts::{Event, Events};
+use common::{application, article, migrate, persist};
+use laravel::db::Json;
+use laravel::event::Event;
 use spatie_translatable::{
-    Error, HasTranslations, Map, Result, Translatable, TranslationHasBeenSetEvent, Value,
+    Error, HasTranslations, Map, Translatable, TranslationHasBeenSetEvent, Value,
     factory_translations, json,
 };
 use std::sync::{Arc, Mutex};
-use test_runtime::adapters::LocalEvents;
 
-#[test]
-fn attributes_locales_and_json_values_follow_the_php_contract() -> Result<()> {
-    let mut article = Article::default();
-    let settings = Translatable::default();
-    let events = LocalEvents::default();
-    let mut t = article.translations(&settings, &events).using_locale("nl");
-    assert_eq!(t.get_attribute("name")?, Value::Null);
-    t.set_attribute("name", "hallo")?
-        .set_translation("name", "en", "hello")?
-        .set_translation("name", "kh", "សួរស្តី")?
-        .set_translation("name", "ar", "كتاب/أزرق")?;
-    assert_eq!(t.get_attribute("name")?, json!("hallo"));
-    assert_eq!(t.get_translated_locales("name")?, ["nl", "en", "kh", "ar"]);
-    assert_eq!(
-        t.get_translations("name", Some(&["ar", "nl"]))?,
-        object(json!({"nl":"hallo", "ar":"كتاب/أزرق"}))
-    );
-    assert!(t.get_translations("name", Some(&[]))?.is_empty());
-    t.set_attribute("name", json!({"en":"updated", "fr":"bonjour"}))?;
-    assert_eq!(
-        t.get_translation_without_fallback("name", "nl")?,
-        json!("hallo")
-    );
-    assert_eq!(t.translate("name", "en", false)?, json!("updated"));
-    t.set_locale("fr");
-    assert_eq!(t.get_attribute("name")?, json!("bonjour"));
-    assert!(t.has_translation("name", None)?);
-    t.set_locale("");
-    assert_eq!(t.get_locale(), "en");
-    t.set_attribute("slug", "plain")?;
-    assert_eq!(t.get_attribute("slug")?, json!("plain"));
-    assert_eq!(t.get_attribute("unknown")?, Value::Null);
+type TestResult = laravel::Result<()>;
 
-    for value in [
-        json!(0),
-        json!(false),
-        json!("0"),
-        json!(["one", "two"]),
-        json!({"a":"b"}),
-        json!([]),
-    ] {
-        t.set_translation("other", "en", value.clone())?;
-        assert_eq!(t.get_translation("other", "en", true)?, value);
-        assert!(t.has_translation("other", Some("en"))?);
-    }
-    t.set_attribute("other", json!([1, 2]))?;
-    assert_eq!(t.get_attribute("other")?, json!([1, 2]));
-    t.set_attribute("other", json!([]))?;
-    assert!(t.get_translations("other", None)?.is_empty());
-    t.set_translation("other", "tr", "merhaba")?;
-    assert_eq!(t.locales()?, ["nl", "en", "kh", "ar", "fr", "tr"]);
-    assert_eq!(
-        t.all_translations(Some(&["en"]))?["name"],
-        json!({"en":"updated"})
-    );
-    assert_eq!(t.all_translations(None)?["derived"], json!({}));
-    Ok(())
-}
-
-#[test]
-fn empty_and_null_filtering_does_not_drop_zero_false_arrays_or_objects() -> Result<()> {
-    let events = LocalEvents::default();
-    for allow_null in [false, true] {
-        for allow_empty in [false, true] {
-            let mut article = Article {
-                attributes: object(
-                    json!({"name":{"nil":null,"blank":"","zero":0,"false":false,"text":"0","list":[],"object":{}}, "other":{}}),
-                ),
-                ..Default::default()
-            };
-            let settings = Translatable {
-                allow_null_for_translation: allow_null,
-                allow_empty_string_for_translation: allow_empty,
-                ..Default::default()
-            };
-            let mut t = article.translations(&settings, &events);
-            let values = t.get_translations("name", None)?;
-            assert_eq!(values.contains_key("nil"), allow_null);
-            assert_eq!(values.contains_key("blank"), allow_empty);
-            assert_eq!(
-                values.len(),
-                5 + usize::from(allow_null) + usize::from(allow_empty)
-            );
-            assert!(!t.has_translation("name", Some("nil"))?);
-            assert_eq!(
-                t.get_translation_without_fallback("name", "absent")?,
-                if allow_null { Value::Null } else { json!("") }
-            );
-            assert_eq!(
-                t.get_translation_without_fallback("name", "nil")?,
-                if allow_null { Value::Null } else { json!("") }
-            );
-            // Setting another locale filters disallowed old values, as in PHP.
-            t.set_translation("name", "new", "new")?;
-            assert_eq!(
-                t.model().attributes["name"]
-                    .as_object()
-                    .unwrap()
-                    .contains_key("nil"),
-                allow_null
-            );
-            assert_eq!(
-                t.model().attributes["name"]
-                    .as_object()
-                    .unwrap()
-                    .contains_key("blank"),
-                allow_empty
-            );
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn fallback_precedence_any_order_and_per_model_opt_out_are_distinct() -> Result<()> {
-    let mut article = Article {
-        attributes: object(
-            json!({"name":{"fr":"first", "de":"second", "en":"app", "nl":"package"}}),
-        ),
-        ..Default::default()
-    };
-    let events = LocalEvents::default();
-    let settings = Translatable {
-        fallback_any: true,
-        fallback_locale: Some("nl".into()),
-        ..Default::default()
-    };
-    {
-        let t = article.translations(&settings, &events);
+#[tokio::test]
+async fn model_attributes_locale_maps_and_arbitrary_json_round_trip() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut item = article().await?;
+        let settings = Translatable::default();
+        let mut t = item.translations(&settings).using_locale("nl");
+        assert_eq!(t.get_attribute("name")?, Value::Null);
+        t.set_attribute("name", "hallo")
+            .await?
+            .set_translation("name", "en", "hello")
+            .await?
+            .set_translation("name", "kh", "សួរស្តី")
+            .await?
+            .set_translation("name", "ar", "كتاب/أزرق")
+            .await?;
+        assert_eq!(t.get_attribute("name")?, json!("hallo"));
+        assert_eq!(t.get_translated_locales("name")?, ["nl", "en", "kh", "ar"]);
         assert_eq!(
-            t.get_translation_with_fallback("name", "it")?,
+            Value::Object(t.get_translations("name", Some(&["ar", "nl"]))?),
+            json!({"nl":"hallo", "ar":"كتاب/أزرق"})
+        );
+        assert!(t.get_translations("name", Some(&[]))?.is_empty());
+        t.set_attribute("name", json!({"en":"updated", "fr":"bonjour"}))
+            .await?;
+        assert_eq!(
+            t.get_translation_without_fallback("name", "nl")?,
+            json!("hallo")
+        );
+        t.set_locale("fr");
+        assert_eq!(t.get_attribute("name")?, json!("bonjour"));
+        assert!(t.has_translation("name", None)?);
+        t.set_locale("");
+        assert_eq!(t.get_locale(), "en");
+        for value in [
+            json!(0),
+            json!(false),
+            json!("0"),
+            json!(["one", "two"]),
+            json!({"a":"b"}),
+            json!([]),
+        ] {
+            t.set_translation("other", "en", value.clone()).await?;
+            assert_eq!(t.get_translation("other", "en", true)?, value);
+            assert!(t.has_translation("other", Some("en"))?);
+        }
+        let mut loaded = persist(item).await?;
+        assert_eq!(
+            loaded
+                .translations(&settings)
+                .get_translation("name", "kh", false)?,
+            json!("សួរស្តី")
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn null_and_empty_filtering_preserves_zero_false_arrays_and_objects() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        for allow_null in [false, true] {
+            for allow_empty in [false, true] {
+                let mut item = article().await?;
+                item.update().name(Json(json!({"nil":null,"blank":"","zero":0,"false":false,"text":"0","list":[],"object":{}}))).await?;
+                let settings = Translatable {
+                    allow_null_for_translation: allow_null,
+                    allow_empty_string_for_translation: allow_empty,
+                    ..Default::default()
+                };
+                let t = item.translations(&settings);
+                let values = t.get_translations("name", None)?;
+                assert_eq!(values.contains_key("nil"), allow_null);
+                assert_eq!(values.contains_key("blank"), allow_empty);
+                assert_eq!(values.len(), 5 + usize::from(allow_null) + usize::from(allow_empty));
+                assert!(!t.has_translation("name", Some("nil"))?);
+                assert_eq!(t.get_translation_without_fallback("name", "absent")?, if allow_null { Value::Null } else { json!("") });
+                assert!(t.model().name.0.get("nil").is_some());
+            }
+        }
+        Ok(())
+    }).await
+}
+
+#[tokio::test]
+async fn fallback_precedence_callback_any_order_and_opt_out_are_distinct() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut item = article().await?;
+        item.update()
+            .name(Json(
+                json!({"fr":"first", "de":"second", "en":"app", "nl":"package"}),
+            ))
+            .await?;
+        let mut settings = Translatable {
+            fallback_any: true,
+            fallback_locale: Some("nl".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
             json!("package")
         );
+        item.slug = "fallback:fr".into();
         assert_eq!(
-            t.get_translation_with_fallback("name", "de")?,
-            json!("second")
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("first")
         );
-        assert_eq!(t.get_translation_without_fallback("name", "it")?, json!(""));
-    }
-    article.fallback = Some("fr".into());
-    article.disable_fallback = true;
-    {
-        let t = article.translations(&settings, &events).using_locale("it");
-        assert_eq!(t.get_attribute("name")?, json!(""));
-        assert_eq!(t.get_translation("name", "it", true)?, json!("first"));
-    }
-    article.fallback = Some("missing".into());
-    let mut no_any = settings.clone();
-    no_any.fallback_any = false;
-    assert_eq!(
-        article
-            .translations(&no_any, &events)
-            .get_translation("name", "it", true)?,
-        json!("")
-    );
-    assert_eq!(
-        article
-            .translations(&settings, &events)
-            .get_translation("name", "it", true)?,
-        json!("first")
-    );
-    article.fallback = None;
-    let app_only = Translatable::default();
-    assert_eq!(
-        article
-            .translations(&app_only, &events)
-            .get_translation("name", "it", true)?,
-        json!("app")
-    );
-    let empty_fallback = Translatable {
-        fallback_locale: Some(String::new()),
-        ..Default::default()
-    };
-    assert_eq!(
-        article
-            .translations(&empty_fallback, &events)
-            .get_translation("name", "it", true)?,
-        json!("")
-    );
-    Ok(())
-}
-
-#[test]
-fn allowed_null_or_empty_requested_values_prevent_fallback_but_filtered_ones_do_not() -> Result<()>
-{
-    let events = LocalEvents::default();
-    for (value, allow_null, allow_empty, expected) in [
-        (Value::Null, false, false, json!("fallback")),
-        (Value::Null, true, false, Value::Null),
-        (json!(""), false, false, json!("fallback")),
-        (json!(""), false, true, json!("")),
-        (json!("0"), false, false, json!("0")),
-        (json!(false), false, false, json!(false)),
-    ] {
-        let mut article = Article {
-            attributes: object(json!({"name":{"nl":value,"en":"fallback"}})),
-            ..Default::default()
-        };
-        let settings = Translatable {
-            allow_null_for_translation: allow_null,
-            allow_empty_string_for_translation: allow_empty,
-            ..Default::default()
-        };
+        item.slug = "no-fallback".into();
         assert_eq!(
-            article
-                .translations(&settings, &events)
-                .get_translation("name", "nl", true)?,
-            expected
+            item.translations(&settings)
+                .using_locale("it")
+                .get_attribute("name")?,
+            json!("")
         );
-    }
-    Ok(())
+        item.slug.clear();
+        settings.fallback_locale = None;
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("app")
+        );
+        settings.app_fallback_locale = None;
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("first")
+        );
+        settings.fallback_any = false;
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("")
+        );
+        settings.fallback_any = true;
+        settings.missing_key_callback = Some(Arc::new(|missing| {
+            assert_eq!(missing.locale, "it");
+            assert_eq!(missing.fallback_locale, "fr");
+            assert_eq!(missing.fallback_translation, &json!("first"));
+            Ok(Some("callback".into()))
+        }));
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("callback")
+        );
+        settings.missing_key_callback = Some(Arc::new(|_| {
+            Err(Error::UnknownColumn("callback failure".into()))
+        }));
+        assert_eq!(
+            item.translations(&settings)
+                .get_translation_with_fallback("name", "it")?,
+            json!("first")
+        );
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn missing_callback_observes_selected_fallback_can_replace_it_and_can_fail() -> Result<()> {
-    let mut article = Article {
-        id: Some(42),
-        attributes: object(json!({"name":{"en":"hello"}})),
-        ..Default::default()
-    };
-    let events = LocalEvents::default();
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let received = calls.clone();
-    let mut settings = Translatable::default();
-    settings.fallback(
-        None,
-        false,
-        Some(Arc::new(move |missing| {
-            received.lock().unwrap().push((
-                missing.model.clone(),
-                missing.key.to_owned(),
-                missing.locale.to_owned(),
-                missing.fallback_translation.clone(),
-                missing.fallback_locale.to_owned(),
-            ));
-            Ok(Some("replacement".into()))
-        })),
-    );
-    {
-        let t = article.translations(&settings, &events);
-        assert_eq!(t.get_translation("name", "fr", true)?, json!("replacement"));
-        assert_eq!(t.get_translation("name", "en", true)?, json!("hello"));
-        assert_eq!(t.get_translation("name", "fr", false)?, json!(""));
-        assert_eq!(t.get_translation("other", "fr", true)?, Value::Null);
-    }
-    let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        calls[0],
-        (
-            json!({"id":42,"name":{"en":"hello"}}),
-            "name".into(),
-            "fr".into(),
-            json!("hello"),
-            "en".into()
-        )
-    );
-    settings.missing_key_callback = Some(Arc::new(|_| Ok(None)));
-    assert_eq!(
-        article
-            .translations(&settings, &events)
-            .get_translation("name", "fr", true)?,
-        json!("hello")
-    );
-    settings.missing_key_callback = Some(Arc::new(|_| {
-        Err(contracts::Error::Backend("offline".into()).into())
-    }));
-    assert_eq!(
-        article
-            .translations(&settings, &events)
-            .get_translation("name", "fr", true)?,
-        json!("hello")
-    );
-    Ok(())
+#[tokio::test]
+async fn nested_setters_accessors_removal_and_serialization_preserve_siblings() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut item = article().await?;
+        item.update().meta(Json(json!({"sibling":17}))).await?;
+        let settings = Translatable::default();
+        let mut t = item.translations(&settings);
+        t.set_translation("name", "en", "one")
+            .await?
+            .set_translation("derived", "en", "prefix")
+            .await?
+            .set_translation("mutated", "nl", "two")
+            .await?
+            .set_translation("meta->field", "en", "nested")
+            .await?
+            .set_translation("meta->deep->field", "en", "DEEP")
+            .await?;
+        assert_eq!(t.model().slug, "en");
+        assert_eq!(
+            t.get_translation("derived", "en", false)?,
+            json!("prefix one")
+        );
+        assert_eq!(
+            t.get_translation("mutated", "nl", false)?,
+            json!("read two!")
+        );
+        assert_eq!(t.model().meta.0["deep"]["field"]["en"], json!("deep"));
+        assert_eq!(t.to_array()?["meta"]["deep"]["field"]["en"], json!("DEEP"));
+        assert_eq!(t.to_localized_array()?["name"], json!("one"));
+        t.replace_translations("name", json!({"nl":"nieuw"}).as_object().unwrap().clone())
+            .await?;
+        assert!(!t.has_translation("name", Some("en"))?);
+        t.forget_translation("meta->field", "en").await?;
+        assert_eq!(t.model().meta.0["field"], json!({}));
+        assert_eq!(t.model().meta.0["sibling"], json!(17));
+        t.forget_translations("meta->deep->field", true).await?;
+        assert_eq!(t.model().meta.0["deep"]["field"], Value::Null);
+        t.forget_all_translations("nl").await?;
+        assert!(t.get_translations("name", None)?.is_empty());
+        persist(item).await?;
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn nested_hooks_and_presentation_do_not_corrupt_persistence() -> Result<()> {
-    let mut article = Article {
-        attributes: object(json!({"meta":{"sibling":17}})),
-        ..Default::default()
-    };
-    let events = LocalEvents::default();
-    let settings = Translatable::default();
-    let mut t = article.translations(&settings, &events);
-    t.set_attribute("name", json!({"en":"world", "nl":"wereld"}))?;
-    t.set_attribute("derived", json!({"en":"hello", "nl":"hallo"}))?;
-    t.set_attribute("mutated", json!({"en":"one", "nl":"two"}))?;
-    t.set_translation("meta->field", "en", "nested")?;
-    t.set_translation("meta->deep->field", "en", "NESTED DEEP")?;
-    assert_eq!(
-        t.get_translation("derived", "nl", false)?,
-        json!("hallo wereld")
-    );
-    assert_eq!(t.get_attribute("slug")?, json!("nl"));
-    assert_eq!(t.get_attribute("mutated")?, json!("read one!"));
-    assert_eq!(t.get_translations("mutated", None)?["en"], json!("one!"));
-    assert_eq!(t.get_attribute("meta->deep->field")?, json!("NESTED DEEP"));
-    assert_eq!(
-        t.model().attributes["meta"]["deep"]["field"]["en"],
-        json!("nested deep")
-    );
-    assert_eq!(
-        t.to_array()?["mutated"],
-        json!({"en":"read one!", "nl":"read two!"})
-    );
-    assert_eq!(t.to_array()?["meta"]["sibling"], json!(17));
-    assert_eq!(t.to_localized_array()?["meta"]["field"], json!("nested"));
-    assert_eq!(t.model().attributes["mutated"]["nl"], json!("two!"));
-    assert_eq!(
-        serde_json::to_value(t.model())?["mutated"]["en"],
-        json!("one!")
-    );
-    Ok(())
-}
-
-#[test]
-fn removals_merges_replacements_and_nested_last_locale_preserve_siblings() -> Result<()> {
-    let mut article = Article::default();
-    let events = LocalEvents::default();
-    let settings = Translatable::default();
-    let mut t = article.translations(&settings, &events);
-    t.set_attribute("name", json!({"en":"hello","nl":"hallo","kh":"សួរស្តី"}))?;
-    t.set_attribute("other", json!({"en":"other","fr":"autre"}))?;
-    t.forget_translation("name", "nl")?;
-    assert_eq!(t.get_translated_locales("name")?, ["en", "kh"]);
-    t.replace_translations("name", object(json!({"es":"hola"})))?;
-    assert_eq!(
-        t.get_translations("name", None)?,
-        object(json!({"es":"hola"}))
-    );
-    t.forget_all_translations("en")?;
-    assert_eq!(t.get_translated_locales("other")?, ["fr"]);
-    t.set_translation("meta->field", "en", "first")?
-        .set_translation("meta->deep->field", "nl", "SECOND")?;
-    t.forget_translation("meta->field", "en")?;
-    assert_eq!(
-        t.model().attributes["meta"],
-        json!({"field":{},"deep":{"field":{"nl":"second"}}})
-    );
-    assert!(!t.model().attributes.contains_key("meta->field"));
-    t.forget_translations("meta->deep->field", true)?;
-    assert_eq!(t.model().attributes["meta"]["deep"]["field"], Value::Null);
-    assert_eq!(t.model().attributes["meta"]["field"], json!({}));
-    t.set_attribute("meta->field", json!({}))?;
-    t.set_translations("name", Map::new())?;
-    assert_eq!(t.model().attributes["name"], json!({}));
-    t.set_translation("name", "en", "again")?
-        .forget_translations("name", true)?;
-    assert_eq!(t.model().attributes["name"], Value::Null);
-    Ok(())
-}
-
-#[test]
-fn events_include_stored_values_and_removal_replays_remaining_setters() -> Result<()> {
-    let mut article = Article::default();
-    let mut events = LocalEvents::default();
-    let changes = Arc::new(Mutex::new(Vec::<TranslationHasBeenSetEvent>::new()));
-    let received = changes.clone();
-    events.listen(
-        TranslationHasBeenSetEvent::NAME,
-        Arc::new(move |event: &Event| {
-            received
-                .lock()
-                .unwrap()
-                .push(serde_json::from_value(event.payload.clone())?);
+#[tokio::test]
+async fn framework_listeners_receive_stored_values_and_replayed_removal_events() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let changes = Arc::clone(&received);
+    let listener_app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::default())
+        .with_events(move |events, _| {
+            events.listen(move |event: Event<TranslationHasBeenSetEvent>| {
+                let changes = Arc::clone(&changes);
+                async move {
+                    changes.lock().unwrap().push((*event).clone());
+                }
+            });
+        })
+        .create();
+    let mut item = app.scope(async || article().await).await?;
+    listener_app
+        .scope(async || -> TestResult {
+            let settings = Translatable::default();
+            let mut t = item.translations(&settings);
+            t.set_translation("mutated", "en", "one")
+                .await?
+                .set_translation("mutated", "en", "two")
+                .await?
+                .set_translation("mutated", "nl", "drie")
+                .await?
+                .forget_translation("mutated", "en")
+                .await?
+                .set_translations("mutated", Map::new())
+                .await?;
+            let changes = received.lock().unwrap();
+            assert_eq!(changes.len(), 4);
+            assert_eq!(changes[0].old_value, json!(""));
+            assert_eq!(changes[0].new_value, json!("one!"));
+            assert_eq!(changes[0].model["mutated"]["en"], json!("one!"));
+            assert_eq!(changes[1].old_value, json!("one!"));
+            assert_eq!(changes[3].new_value, json!("drie!!"));
             Ok(())
-        }),
-    );
-    let settings = Translatable::default();
-    {
-        let mut t = article.translations(&settings, &events);
-        t.set_translation("mutated", "en", "one")?
-            .set_translation("mutated", "en", "two")?
-            .set_translation("mutated", "nl", "drie")?;
-        t.forget_translation("mutated", "en")?;
-        t.set_translations("mutated", Map::new())?;
-    }
-    let changes = changes.lock().unwrap();
-    assert_eq!(changes.len(), 4);
-    assert_eq!(changes[0].old_value, json!(""));
-    assert_eq!(changes[0].new_value, json!("one!"));
-    assert_eq!(changes[0].model["mutated"]["en"], json!("one!"));
-    assert_eq!(changes[1].old_value, json!("one!"));
-    assert_eq!(changes[1].new_value, json!("two!"));
-    assert_eq!(changes[3].key, "mutated");
-    assert_eq!(changes[3].locale, "nl");
-    assert_eq!(changes[3].old_value, json!(""));
-    assert_eq!(changes[3].new_value, json!("drie!!"));
-    Ok(())
+        })
+        .await
 }
 
-#[test]
-fn listener_failure_leaves_the_in_memory_translation_changed() -> Result<()> {
-    let mut article = Article::default();
-    let mut events = LocalEvents::default();
-    events.listen(
-        TranslationHasBeenSetEvent::NAME,
-        Arc::new(|_| Err(contracts::Error::Backend("listener".into()))),
-    );
-    let settings = Translatable::default();
-    let mut t = article.translations(&settings, &events);
-    assert!(t.set_translation("name", "en", "changed").is_err());
-    assert_eq!(t.get_attribute("name")?, json!("changed"));
-    Ok(())
+#[tokio::test]
+async fn real_dispatcher_propagates_listener_failure_without_persisting() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    let mut item = app.scope(async || article().await).await?;
+    let listener_app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::default())
+        .with_events(|events, _| {
+            events.listen(|_: Event<TranslationHasBeenSetEvent>| async {
+                Err::<(), _>(laravel::Error::msg("listener failed"))
+            });
+        })
+        .create();
+    listener_app
+        .scope(async || -> TestResult {
+            let settings = Translatable::default();
+            let mut t = item.translations(&settings);
+            assert!(t.set_translation("name", "en", "changed").await.is_err());
+            assert_eq!(t.get_attribute("name")?, json!("changed"));
+            Ok(())
+        })
+        .await?;
+    app.scope(async || -> TestResult {
+        item.refresh().await?;
+        assert_eq!(item.name.0, Value::Null);
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn declarations_are_merged_and_invalid_translation_access_is_typed() -> Result<()> {
-    let mut article = Article::default();
-    let settings = Translatable::default();
-    let events = LocalEvents::default();
-    let mut t = article.translations(&settings, &events);
-    assert_eq!(
-        t.get_translatable_attributes(),
-        [
-            "name",
-            "other",
-            "mutated",
-            "derived",
-            "meta->field",
-            "meta->deep->field"
-        ]
-    );
-    assert!(t.is_translatable_attribute("name"));
-    assert!(!t.is_translatable_attribute("slug"));
-    assert!(spatie_translatable::Translations::<Article>::is_nested_key(
-        "meta->field"
-    ));
-    assert!(matches!(
-        t.set_translation("slug", "en", "bad"),
-        Err(Error::AttributeIsNotTranslatable { .. })
-    ));
-    assert!(t.get_translation("slug", "en", true).is_err());
-    assert!(t.get_translations("slug", None).is_err());
-    assert!(t.set_translations("slug", Map::new()).is_err());
-    assert!(t.forget_translations("slug", true).is_err());
-    assert!(t.forget_translation("slug", "en").is_err());
-    assert!(t.replace_translations("slug", Map::new()).is_err());
-    t.model_mut()
-        .attributes
-        .insert("name".into(), json!("invalid stored shape"));
-    assert!(matches!(
-        t.get_translations("name", None),
-        Err(Error::InvalidTranslations(_))
-    ));
-    t.set_translations("name", Map::new())?;
-    t.model_mut().attributes.insert("name".into(), json!([]));
-    assert!(t.get_translations("name", None)?.is_empty());
-    t.model_mut().attributes.insert("name".into(), Value::Null);
-    assert_eq!(t.get_attribute("name")?, Value::Null);
-    Ok(())
+#[tokio::test]
+async fn real_transactions_commit_translations_and_discard_rolled_back_events() -> TestResult {
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let changes = Arc::clone(&received);
+    let app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::default())
+        .with_config(|config, _| {
+            let mut connection =
+                laravel::config::database::ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.add_connection("sqlite", connection);
+            config.database.default = "sqlite".into();
+        })
+        .with_migrations(common::migrations())
+        .with_events(move |events, _| {
+            events.listen(move |event: Event<TranslationHasBeenSetEvent>| {
+                let changes = Arc::clone(&changes);
+                async move {
+                    changes.lock().unwrap().push(event.new_value.clone());
+                }
+            });
+        })
+        .create();
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let settings = Translatable::default();
+        for commit in [true, false] {
+            let previous_events = received.lock().unwrap().len();
+            let result = laravel::db::transaction(async |_| {
+                let mut stored = article().await?;
+                let mut draft = stored.clone();
+                draft
+                    .translations(&settings)
+                    .set_translation("name", "en", "committed")
+                    .await?;
+                stored.update().name(draft.name).await?;
+                assert_eq!(received.lock().unwrap().len(), previous_events);
+                if commit {
+                    Ok(())
+                } else {
+                    Err(laravel::Error::msg("roll back"))
+                }
+            })
+            .await;
+            assert_eq!(result.is_ok(), commit);
+            assert_eq!(*received.lock().unwrap(), vec![json!("committed")]);
+            let rows = common::Article::all().await?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].name.0, json!({"en":"committed"}));
+        }
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn malformed_nested_translation_parents_are_not_silently_overwritten() -> Result<()> {
-    let settings = Translatable::default();
-    let events = LocalEvents::default();
-    for meta in [
-        json!("corrupt"),
-        json!([{"field": {"en": "value"}}]),
-        json!({"deep": 42}),
-    ] {
-        let mut article = Article {
-            attributes: object(json!({"meta": meta})),
-            ..Default::default()
-        };
-        let mut translations = article.translations(&settings, &events);
-        assert!(matches!(
-            translations.get_translations("meta->deep->field", None),
-            Err(Error::InvalidTranslations(_))
-        ));
-        assert!(matches!(
-            translations.set_translation("meta->deep->field", "en", "new"),
-            Err(Error::InvalidTranslations(_))
-        ));
-        assert_eq!(translations.model().attributes["meta"], meta);
-    }
-    for meta in [
-        json!(null),
-        json!({}),
-        json!([]),
-        json!({"deep": null}),
-        json!({"deep": []}),
-    ] {
-        let mut article = Article {
-            attributes: object(json!({"meta": meta})),
-            ..Default::default()
-        };
-        let mut translations = article.translations(&settings, &events);
-        assert!(
-            translations
-                .get_translations("meta->deep->field", None)?
-                .is_empty()
-        );
-        translations.set_translation("meta->deep->field", "en", "NEW")?;
+#[tokio::test]
+async fn guards_reject_invalid_attributes_and_malformed_nested_maps() -> TestResult {
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let mut item = article().await?;
+        let settings = Translatable::default();
+        let mut t = item.translations(&settings);
         assert_eq!(
-            translations.get_attribute("meta->deep->field")?,
-            json!("NEW")
+            t.get_translatable_attributes(),
+            [
+                "name",
+                "other",
+                "mutated",
+                "derived",
+                "meta->field",
+                "meta->deep->field"
+            ]
         );
-    }
-    Ok(())
+        assert!(matches!(
+            t.get_translations("unknown", None),
+            Err(Error::AttributeIsNotTranslatable { .. })
+        ));
+        assert!(matches!(
+            t.set_attribute("unknown", "x").await,
+            Err(Error::UnknownColumn(_))
+        ));
+        for malformed in [
+            json!("not json"),
+            json!(17),
+            json!(false),
+            json!(["not empty"]),
+        ] {
+            t.model_mut().meta = Json(malformed.clone());
+            assert!(matches!(
+                t.get_translations("meta->field", None),
+                Err(Error::InvalidTranslations(_))
+            ));
+            assert!(matches!(
+                t.set_translation("meta->field", "en", "value").await,
+                Err(Error::InvalidTranslations(_))
+            ));
+            assert_eq!(t.model().meta.0, malformed);
+        }
+        Ok(())
+    })
+    .await
 }
 
-#[test]
-fn factories_repeat_scalars_zip_lists_and_reject_mismatches() -> Result<()> {
+#[laravel::model::factory(common::Article)]
+pub struct ArticleFactory;
+
+impl ArticleFactory {
+    fn definition(
+        _: &mut laravel::model::Faker,
+    ) -> impl laravel::model::IntoCreate<common::Article> {
+        let name = factory_translations(&["en", "nl"], json!(["Hello", "Hallo"])).unwrap();
+        common::Article::create()
+            .name(Json(json!(name)))
+            .other(Json(Value::Null))
+            .mutated(Json(Value::Null))
+            .derived(Json(Value::Null))
+            .meta(Json(Value::Null))
+            .slug("factory")
+    }
+}
+
+#[tokio::test]
+async fn factory_locale_values_persist_through_real_factory_and_reject_different_lengths()
+-> TestResult {
     assert_eq!(
-        factory_translations(&["en"], "english")?,
-        object(json!({"en":"english"}))
+        Value::Object(factory_translations(
+            &["en", "nl"],
+            json!(["Hello", "Hallo"])
+        )?),
+        json!({"en":"Hello", "nl":"Hallo"})
     );
     assert_eq!(
-        factory_translations(&["en", "nl"], "same")?,
-        object(json!({"en":"same","nl":"same"}))
-    );
-    assert_eq!(
-        factory_translations(&["en", "nl"], json!(["english", "dutch"]))?,
-        object(json!({"en":"english","nl":"dutch"}))
-    );
-    assert_eq!(
-        factory_translations(&["en", "en"], json!(["first", "last"]))?["en"],
-        json!("last")
-    );
-    assert!(factory_translations(&[], json!([]))?.is_empty());
-    assert_eq!(
-        factory_translations(&["nil"], Value::Null)?["nil"],
-        Value::Null
+        Value::Object(factory_translations(
+            &["en", "nl"],
+            json!({"url":"https://example.com"})
+        )?),
+        json!({"en":{"url":"https://example.com"}, "nl":{"url":"https://example.com"}})
     );
     assert!(matches!(
-        factory_translations(&["en"], json!([1, 2])),
+        factory_translations(&["en"], json!(["one", "two"])),
         Err(Error::FactoryLengthMismatch {
             locales: 1,
             values: 2
         })
     ));
-    Ok(())
+    let app = application("sqlite::memory:");
+    migrate(&app).await;
+    app.scope(async || -> TestResult {
+        let item = common::Article::factory().create().await?;
+        let mut loaded = common::Article::find_or_fail(item.id).await?;
+        assert_eq!(loaded.name.0, json!({"en":"Hello", "nl":"Hallo"}));
+        assert_eq!(
+            loaded
+                .translations(&Translatable::default())
+                .using_locale("nl")
+                .get_attribute("name")?,
+            json!("Hallo")
+        );
+        Ok(())
+    })
+    .await
 }

@@ -15,14 +15,14 @@ cargo doc --locked --workspace --no-deps --all-features
 
 Set `RUSTDOCFLAGS` to `-D warnings` when running the documentation commands. In POSIX shells, prefix each command with `RUSTDOCFLAGS='-D warnings'`. In PowerShell, first run `$env:RUSTDOCFLAGS = '-D warnings'`.
 
-Run `./scripts/check` for the package-specific checks, including executable documentation examples and the runnable `news` example. The `--workspace` checks include the bundled framework crates in `integration/`.
+Run `./scripts/check` for all package checks and the runnable `news` example. Tests boot the real framework, migrate SQLite with `db::migrations!`, and use real model creates, JSON casts, typed updates, queries, pagination, providers, and event listeners. A file-backed test drops and reopens the application to verify persisted translations and migration history. No framework stand-in is used.
 
 Check the minimum supported Rust version:
 
 ```sh
-rustup toolchain install 1.89.0 --profile minimal
-cargo +1.89.0 test --locked --workspace --all-targets --all-features
-cargo +1.89.0 test --locked --workspace --doc --all-features
+rustup toolchain install 1.99.0 --profile minimal
+cargo +1.99.0 test --locked --workspace --all-targets --all-features
+cargo +1.99.0 test --locked --workspace --doc --all-features
 ```
 
 Check security advisories:
@@ -34,4 +34,4 @@ cargo audit
 
 Install `cargo-machete` with `cargo install cargo-machete --locked`, then run `./scripts/audit` to check both security advisories and unused dependencies. An audit requires access to the RustSec advisory database.
 
-CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. This package and its bundled framework are unpublished; no packaging or release step runs.
+CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. Documentation examples with an application/database context compile as `no_run`; equivalent paths execute in integration tests and the example. The package remains private with publishing disabled; no packaging or release step runs.
