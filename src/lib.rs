@@ -4,9 +4,7 @@ mod config;
 mod query;
 mod translations;
 
-pub use config::{
-    MissingTranslation, MissingTranslationCallback, Translatable, TranslatableServiceProvider,
-};
+pub use config::{MissingTranslation, MissingTranslationCallback, Translatable, service_provider};
 pub use laravel::model::Model;
 pub use query::{Comparison, TranslationQuery};
 pub use serde_json::{Map, Value, json};

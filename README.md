@@ -1,17 +1,17 @@
 # JSON translations for models
 
-Private integration package for `laravel-rust` 0.1.0. Keep this repository and its documentation private. Publishing is disabled.
+JSON-backed translations for `laravel-rust` 0.1.0 models. Install from Git; this package is not published to crates.io.
 
 `HasTranslations` adds locale maps, fallbacks, nested JSON fields, and translation scopes to real framework models. Translations live in ordinary JSON columns, with no extra translation table.
 
 ## Installation
 
-Requires Rust 1.99 or newer and a C compiler for SQLite. Use a local path dependency:
+Requires Rust 1.99 or newer and a C compiler for SQLite:
 
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
-spatie-translatable = { path = "../laravel-translatable-rust" }
+spatie-laravel-translatable = { git = "https://github.com/spatie/laravel-translatable-rust", branch = "main" }
 serde_json = "1"
 ```
 
@@ -49,9 +49,11 @@ The runnable [`news` example](examples/news.rs) boots the application, runs a re
 
 ## Locale and framework limits
 
-The framework has no localization subsystem. Set `Translatable.locale` and `app_fallback_locale` explicitly, or use a per-view `using_locale("nl")`. The optional `TranslatableServiceProvider` registers typed settings in the real container. It does not invent `app.locale` or a global locale facade.
+The framework has no localization subsystem. Register `service_provider()` to load `APP_LOCALE`, `APP_FALLBACK_LOCALE`, and the package's environment defaults into typed settings. You can also set `Translatable.locale` and `app_fallback_locale` explicitly, or use a per-view `using_locale("nl")`. The provider uses `spatie-laravel-package-tools` and a lazy native singleton. Application config and container overrides take precedence.
 
-SQLite is enabled and tested. Query scopes use the framework's JSON path grammar and typed SQL bindings. Locale identifiers used in queries should be application-approved language tags such as `en`, `nl`, or `pt-BR`, not arbitrary JSON keys containing path operators. Other database drivers are not verified here. See [integration differences](PARITY.md).
+SQLite is enabled and tested. Query scopes use the framework's JSON path grammar and typed SQL bindings. Locale identifiers used in queries should be application-approved language tags such as `en`, `nl`, or `pt-BR`, not arbitrary JSON keys containing path operators. Other database drivers are not verified here.
+
+Models belong to your application. Implement `HasTranslations` on any native model, including one with a custom table, connection, extra fields, or fallback hooks. This package supplies no concrete model or queue job to replace.
 
 ## Testing
 
@@ -60,7 +62,7 @@ SQLite is enabled and tested. Query scopes use the framework's JSON path grammar
 cargo run --locked --example news
 ```
 
-Tests use the actual application, model macro, JSON casts, migration runner, SQLite database, query builder, event listeners, and service provider. They cover database reopen, locale and fallback behavior, nested writes, SQL filtering and pagination, and listener failures. No stand-in framework remains.
+Tests use the actual application, model macro, JSON casts, migration runner, SQLite database, query builder, event listeners, and service provider. Native `#[laravel::test]`, `refresh_database`, and `event::fake` cover translation maps and events. Tests also cover custom model connections, database reopen, fallbacks, nested writes, SQL filtering and pagination, and listener failures.
 
 CI runs the same checks on Linux, macOS, and Windows, plus Rust 1.99 and dependency audits. See [testing](docs/testing.md) and the [guide index](docs/_index.md).
 

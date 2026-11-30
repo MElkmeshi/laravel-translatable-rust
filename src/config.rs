@@ -1,8 +1,8 @@
 use crate::{Result, Value};
 use laravel::config::{Config, Env};
-use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use serde::{Deserialize, Serialize};
+use spatie_package_tools::Package;
 use std::sync::Arc;
 
 /// Context supplied only when locale normalization selected a different locale.
@@ -81,17 +81,47 @@ impl Translatable {
     }
 }
 
-/// Registers runtime-local settings; callbacks belong in application code.
-pub struct TranslatableServiceProvider;
+/// Registers typed settings and a lazy singleton. Existing sections are preserved.
+pub fn service_provider() -> impl ServiceProvider {
+    Package::new("translatable")
+        .config(|config, env| {
+            if config.get::<Translatable>().is_none() {
+                config.set(Translatable::from_env(env));
+            }
+        })
+        .register(|app| {
+            app.singleton(|app| async move { Ok(Translatable::from_config(app.config())) });
+        })
+}
 
-impl ServiceProvider for TranslatableServiceProvider {
-    fn config(&self, config: &mut Config, _env: &Env) {
-        if config.get::<Translatable>().is_none() {
-            config.set(Translatable::default());
+impl Translatable {
+    /// Read environment defaults without changing the process environment.
+    /// Invalid booleans are reported by the framework's environment validation.
+    pub fn from_env(env: &Env) -> Self {
+        let defaults = Self::default();
+        Self {
+            locale: env.get("APP_LOCALE").unwrap_or(defaults.locale),
+            app_fallback_locale: env
+                .get("APP_FALLBACK_LOCALE")
+                .or(defaults.app_fallback_locale),
+            fallback_locale: env.get("TRANSLATABLE_FALLBACK_LOCALE"),
+            fallback_any: env.get("TRANSLATABLE_FALLBACK_ANY").unwrap_or(false),
+            allow_null_for_translation: env.get("TRANSLATABLE_ALLOW_NULL").unwrap_or(false),
+            allow_empty_string_for_translation: env
+                .get("TRANSLATABLE_ALLOW_EMPTY_STRING")
+                .unwrap_or(false),
+            locales: env
+                .get::<String>("TRANSLATABLE_LOCALES")
+                .map(|locales| {
+                    locales
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|locale| !locale.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            missing_key_callback: None,
         }
-    }
-
-    fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move { Ok(Translatable::from_config(app.config())) });
     }
 }

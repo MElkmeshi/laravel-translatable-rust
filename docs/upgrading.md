@@ -3,8 +3,10 @@ title: Upgrading
 weight: 3
 ---
 
-The private integration now depends on the real `laravel-rust` 0.1.0 crates. Rust 1.99+ is required. The local contracts and stand-in runtime have been removed.
+The package depends on `laravel-rust` 0.1.0. Rust 1.99+ is required.
 
+- Rename the Cargo dependency to `spatie-laravel-translatable`. The library import remains `spatie_translatable`.
+- Register `service_provider()` instead of `TranslatableServiceProvider`. It preserves existing typed configuration and reads environment defaults when no section exists.
 - Replace manual `Model` implementations and attribute bags with `#[laravel::model::model]` and typed `Json<Value>` columns.
 - Implement `translation_attribute` and `translation_attribute_mut` for each JSON column instead of exposing a flattened attribute map.
 - Drop the `events` argument from `translations`. Await setters and removals inside a real application scope. Register typed `Event<TranslationHasBeenSetEvent>` listeners.

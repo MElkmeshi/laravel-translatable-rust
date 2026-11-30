@@ -5,7 +5,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::db::{self, Json};
 use spatie_translatable::{
-    Comparison, HasTranslations, Translatable, TranslatableServiceProvider, TranslationQuery, json,
+    Comparison, HasTranslations, Translatable, TranslationQuery, json, service_provider,
 };
 
 type TestResult<T = ()> = laravel::Result<T>;
@@ -295,7 +295,7 @@ async fn provider_uses_typed_config_and_applications_do_not_share_locale() -> Te
     let app = Application::configure()
         .replace_env(Env::default())
         .with_providers(|providers| {
-            providers.add(TranslatableServiceProvider);
+            providers.add(service_provider());
         })
         .with_config(|config, _| {
             config.set(Translatable {
@@ -319,7 +319,7 @@ async fn provider_uses_typed_config_and_applications_do_not_share_locale() -> Te
     let other = Application::configure()
         .replace_env(Env::default())
         .with_providers(|providers| {
-            providers.add(TranslatableServiceProvider);
+            providers.add(service_provider());
         })
         .create();
     assert_eq!(other.resolve::<Translatable>().await.locale, "en");

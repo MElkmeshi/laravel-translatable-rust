@@ -1,5 +1,5 @@
 [package]
-name = "spatie-translatable"
+name = "spatie-laravel-translatable"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -13,8 +13,12 @@ keywords = ["spatie", "translations", "localization"]
 categories = ["localization"]
 publish = false
 
+[lib]
+name = "spatie_translatable"
+
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
+spatie-laravel-package-tools = { git = "https://github.com/spatie/laravel-package-tools-rust", rev = "f5a00d0986f79b9270a9269739f67baa942b23e1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

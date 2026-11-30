@@ -3,12 +3,12 @@ title: Installation & setup
 weight: 4
 ---
 
-This private package uses `laravel-rust` 0.1.0 and Rust 1.99+. Do not publish the crate or these guides.
+This package uses `laravel-rust` 0.1.0 and Rust 1.99+. Install from Git; the crate is not published to crates.io.
 
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
-spatie-translatable = { path = "../laravel-translatable-rust" }
+spatie-laravel-translatable = { git = "https://github.com/spatie/laravel-translatable-rust", branch = "main" }
 serde_json = "1"
 ```
 
@@ -69,11 +69,11 @@ Register the directory with `Application::configure().with_migrations(laravel::d
 
 ```rust
 use laravel::{Application, config::Env};
-use spatie_translatable::{Translatable, TranslatableServiceProvider};
+use spatie_translatable::{Translatable, service_provider};
 
 let app = Application::configure()
     .replace_env(Env::default())
-    .with_providers(|providers| { providers.add(TranslatableServiceProvider); })
+    .with_providers(|providers| { providers.add(service_provider()); })
     .with_config(|config, _| {
         config.set(Translatable { locale: "nl".into(), ..Default::default() });
     })
@@ -91,4 +91,22 @@ settings.locale = "fr".into();
 # }
 ```
 
-The framework has no application locale or translator service. `locale` and `app_fallback_locale` belong to this package's typed settings; no configuration values are read from a fictional framework API.
+The provider preserves a typed section registered by an earlier provider. Application `with_config` callbacks run afterward and can replace it. The container resolves the final settings lazily; `with_services` can override the binding too.
+
+Environment defaults use the native `Env` parser and validation:
+
+- `APP_LOCALE` defaults to `en`.
+- `APP_FALLBACK_LOCALE` defaults to `en`.
+- `TRANSLATABLE_FALLBACK_LOCALE` selects an optional package fallback.
+- `TRANSLATABLE_FALLBACK_ANY` defaults to `false`.
+- `TRANSLATABLE_ALLOW_NULL` defaults to `false`.
+- `TRANSLATABLE_ALLOW_EMPTY_STRING` defaults to `false`.
+- `TRANSLATABLE_LOCALES` is a comma-separated list of search locales. Whitespace and empty entries are removed.
+
+Callbacks belong in application code, not environment variables. The framework has no application translator service; the typed settings and per-view locale remain explicit.
+
+## Custom models
+
+`HasTranslations` works on your application's own native model. Keep custom fields, table names, and connections in `#[model]`, for example `#[model(table = "articles", connection = "content")]`. Register that connection with the framework's database configuration. Translation setters only edit the selected model's JSON columns; its native create, update, and query builders retain its connection.
+
+Override the trait's `get_fallback_locale`, `use_fallback_locale`, `mutate_translation`, or `access_translation` methods for model-specific behavior. There is no package model, background job, model-class config key, or queue connection to override.

@@ -1,0 +1,145 @@
+mod common;
+
+use laravel::{
+    Application,
+    config::{Env, database::ConnectionConfig},
+    db::{Json, sqlx::sqlite::SqliteConnectOptions},
+    event,
+};
+use spatie_translatable::{HasTranslations, Translatable, TranslationHasBeenSetEvent, json};
+
+fn application() -> Application {
+    Application::configure()
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
+        .with_config(|config, _| {
+            config.database.default = "test".into();
+            // RefreshDatabase inspects the filename as a URL, including on Windows.
+            let filename = std::env::temp_dir()
+                .join("translatable-test")
+                .to_string_lossy()
+                .replace('\\', "/");
+            config.database.add_connection(
+                "test",
+                ConnectionConfig::sqlite(
+                    SqliteConnectOptions::new()
+                        .filename(filename)
+                        .in_memory(true),
+                ),
+            );
+        })
+        .with_migrations(common::migrations())
+        .refresh_database()
+        .create()
+}
+
+// Ported from EventTest.php and the all-translations/locale tests in TranslatableTest.php.
+#[laravel::test(app = application)]
+async fn translation_maps_locales_and_events_work_with_native_fakes() -> laravel::Result<()> {
+    let events = event::fake().only::<TranslationHasBeenSetEvent>();
+    let mut item = common::article().await?;
+    let settings = Translatable::default();
+    let mut t = item.translations(&settings);
+    t.set_translation("name", "nl", "Hallo")
+        .await?
+        .set_translation("other", "fr", "Bonjour")
+        .await?
+        .set_translation("name", "en", "Hello")
+        .await?;
+    events
+        .assert_dispatched_times::<TranslationHasBeenSetEvent>(3)
+        .assert_dispatched_where::<TranslationHasBeenSetEvent>(|event| {
+            event.key == "name"
+                && event.locale == "nl"
+                && event.old_value == json!("")
+                && event.new_value == json!("Hallo")
+                && event.model["name"]["nl"] == json!("Hallo")
+        });
+    assert_eq!(t.locales()?, ["nl", "en", "fr"]);
+    let all = t.all_translations(Some(&["nl", "fr"]))?;
+    assert_eq!(all["name"], json!({"nl":"Hallo"}));
+    assert_eq!(all["other"], json!({"fr":"Bonjour"}));
+    assert_eq!(all["meta->field"], json!({}));
+    assert_eq!(
+        t.all_translations(None)?["name"],
+        json!({"nl":"Hallo", "en":"Hello"})
+    );
+    Ok(())
+}
+
+#[laravel::model::model(table = "articles", connection = "content")]
+pub struct CustomArticle {
+    pub id: i64,
+    pub name: Json<serde_json::Value>,
+    pub slug: String,
+}
+
+impl HasTranslations for CustomArticle {
+    const TRANSLATABLE: &'static [&'static str] = &["name"];
+
+    fn translation_attribute(&self, column: &str) -> Option<&serde_json::Value> {
+        (column == "name").then_some(&self.name.0)
+    }
+
+    fn translation_attribute_mut(
+        &mut self,
+        column: &str,
+    ) -> spatie_translatable::Result<&mut serde_json::Value> {
+        match column {
+            "name" => Ok(&mut self.name.0),
+            _ => Err(spatie_translatable::Error::UnknownColumn(column.into())),
+        }
+    }
+
+    fn get_fallback_locale(&self) -> Option<&str> {
+        Some("nl")
+    }
+}
+
+#[laravel::test]
+async fn application_models_keep_custom_connections_fields_and_fallbacks() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.database.default = "unused".into();
+            config
+                .database
+                .add_connection("unused", ConnectionConfig::new("sqlite::memory:"));
+            config
+                .database
+                .add_connection("content", ConnectionConfig::new("sqlite::memory:"));
+        })
+        .create();
+    app.scope(async || -> laravel::Result<()> {
+        let connection = laravel::db::connection("content")?;
+        connection
+            .schema()
+            .create("articles", |table| {
+                table.id();
+                table.json("name");
+                table.string("slug");
+            })
+            .await?;
+        let mut stored = CustomArticle::create()
+            .name(Json(json!({})))
+            .slug("custom-field")
+            .await?;
+        let mut draft = stored.clone();
+        draft
+            .translations(&Translatable::default())
+            .set_translation("name", "nl", "Aangepast")
+            .await?;
+        stored.update().name(draft.name).await?;
+        let mut loaded = CustomArticle::find_or_fail(stored.id).await?;
+        assert_eq!(loaded.slug, "custom-field");
+        assert_eq!(
+            loaded
+                .translations(&Translatable::default())
+                .get_attribute("name")?,
+            json!("Aangepast")
+        );
+        assert_eq!(connection.table("articles").count().await?, 1);
+        assert!(laravel::db::table("articles").count().await.is_err());
+        Ok(())
+    })
+    .await
+}

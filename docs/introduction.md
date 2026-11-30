@@ -7,4 +7,4 @@ weight: 1
 
 There is no translation table and no local framework replacement. Persistence uses the framework's model create/update builders, migrations, and JSON casts. Translation mutations are async and run inside an application scope so the real dispatcher can await listeners.
 
-Start with [installation and setup](installation-setup.md), then [getting and setting translations](basic-usage/getting-and-settings-translations.md). These guides are private and must not be published.
+Start with [installation and setup](installation-setup.md), then [getting and setting translations](basic-usage/getting-and-settings-translations.md).
