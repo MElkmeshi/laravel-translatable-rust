@@ -3,7 +3,7 @@ mod common;
 use laravel::{
     Application,
     config::{Env, database::ConnectionConfig},
-    db::Json,
+    db::{Json, sqlx::sqlite::SqliteConnectOptions},
     event,
 };
 use spatie_translatable::{HasTranslations, Translatable, TranslationHasBeenSetEvent, json};
@@ -13,9 +13,19 @@ fn application() -> Application {
         .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.database.default = "test".into();
-            config
-                .database
-                .add_connection("test", ConnectionConfig::new("sqlite::memory:"));
+            // RefreshDatabase inspects the filename as a URL, including on Windows.
+            let filename = std::env::temp_dir()
+                .join("translatable-test")
+                .to_string_lossy()
+                .replace('\\', "/");
+            config.database.add_connection(
+                "test",
+                ConnectionConfig::sqlite(
+                    SqliteConnectOptions::new()
+                        .filename(filename)
+                        .in_memory(true),
+                ),
+            );
         })
         .with_migrations(common::migrations())
         .refresh_database()
