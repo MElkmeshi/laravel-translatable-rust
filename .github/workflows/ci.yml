@@ -31,11 +31,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - name: Authenticate private dependencies
+      - name: Authenticate dependencies when configured
+        if: env.GH_TOKEN != ''
         shell: bash
-        run: |
-          test -n "$GH_TOKEN" || { echo 'SPATIE_GITHUB_TOKEN is required'; exit 1; }
-          gh auth setup-git
+        run: gh auth setup-git
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -56,10 +55,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Authenticate private dependencies
-        run: |
-          test -n "$GH_TOKEN" || { echo 'SPATIE_GITHUB_TOKEN is required'; exit 1; }
-          gh auth setup-git
+      - name: Authenticate dependencies when configured
+        if: env.GH_TOKEN != ''
+        run: gh auth setup-git
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.0
@@ -73,10 +71,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Authenticate private dependencies
-        run: |
-          test -n "$GH_TOKEN" || { echo 'SPATIE_GITHUB_TOKEN is required'; exit 1; }
-          gh auth setup-git
+      - name: Authenticate dependencies when configured
+        if: env.GH_TOKEN != ''
+        run: gh auth setup-git
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-audit cargo-machete --locked

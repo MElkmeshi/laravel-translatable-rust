@@ -1,17 +1,17 @@
 # JSON translations for models
 
-Private integration package for `laravel-rust` 0.1.0. Keep this repository and its documentation private. Publishing is disabled.
+JSON-backed translations for `laravel-rust` 0.1.0 models. Install from Git; this package is not published to crates.io.
 
 `HasTranslations` adds locale maps, fallbacks, nested JSON fields, and translation scopes to real framework models. Translations live in ordinary JSON columns, with no extra translation table.
 
 ## Installation
 
-Requires Rust 1.99 or newer and a C compiler for SQLite. Use a local path dependency:
+Requires Rust 1.99 or newer and a C compiler for SQLite:
 
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
-spatie-laravel-translatable = { path = "../laravel-translatable-rust" }
+spatie-laravel-translatable = { git = "https://github.com/spatie/laravel-translatable-rust", branch = "main" }
 serde_json = "1"
 ```
 

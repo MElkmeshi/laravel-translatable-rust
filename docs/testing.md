@@ -34,4 +34,4 @@ cargo audit
 
 Install `cargo-machete` with `cargo install cargo-machete --locked`, then run `./scripts/audit` to check both security advisories and unused dependencies. An audit requires access to the RustSec advisory database.
 
-CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. CI needs `SPATIE_GITHUB_TOKEN` with read access to the private package-tools repository. Local Git credentials must have the same access. Documentation examples with an application/database context compile as `no_run`; equivalent paths execute in integration tests and the example. The package remains private with publishing disabled; no packaging or release step runs.
+CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. Public Git dependencies need no credentials. CI optionally uses `SPATIE_GITHUB_TOKEN` when configured. Documentation examples with an application/database context compile as `no_run`; equivalent paths execute in integration tests and the example. Publishing to crates.io remains disabled; no packaging or release step runs.
