@@ -15,7 +15,7 @@ cargo doc --locked --workspace --no-deps --all-features
 
 Set `RUSTDOCFLAGS` to `-D warnings` when running the documentation commands. In POSIX shells, prefix each command with `RUSTDOCFLAGS='-D warnings'`. In PowerShell, first run `$env:RUSTDOCFLAGS = '-D warnings'`.
 
-Run `./scripts/check` for all package checks and the runnable `news` example. Tests boot the real framework, migrate SQLite with `db::migrations!`, and use real model creates, JSON casts, typed updates, queries, pagination, providers, and event listeners. A file-backed test drops and reopens the application to verify persisted translations and migration history. No framework stand-in is used.
+Run `./scripts/check` for all package checks and the runnable `news` example. Tests boot the real framework, migrate SQLite with `db::migrations!`, and use real model creates, JSON casts, typed updates, queries, pagination, providers, and event listeners. Native `#[laravel::test]`, `refresh_database`, and `event::fake` check event payloads, translation maps, and locale unions. A custom application model persists on its named connection while the default connection has no translation table. A file-backed test drops and reopens the application to verify persisted translations and migration history.
 
 Check the minimum supported Rust version:
 
@@ -34,4 +34,4 @@ cargo audit
 
 Install `cargo-machete` with `cargo install cargo-machete --locked`, then run `./scripts/audit` to check both security advisories and unused dependencies. An audit requires access to the RustSec advisory database.
 
-CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. Documentation examples with an application/database context compile as `no_run`; equivalent paths execute in integration tests and the example. The package remains private with publishing disabled; no packaging or release step runs.
+CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit jobs on Linux. CI needs `SPATIE_GITHUB_TOKEN` with read access to the private package-tools repository. Local Git credentials must have the same access. Documentation examples with an application/database context compile as `no_run`; equivalent paths execute in integration tests and the example. The package remains private with publishing disabled; no packaging or release step runs.
