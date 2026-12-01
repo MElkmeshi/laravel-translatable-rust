@@ -39,4 +39,4 @@ CI runs stable checks on Linux, macOS and Windows, and separate MSRV and audit j
 - Public Git dependencies need no credentials. CI optionally uses `SPATIE_GITHUB_TOKEN` when configured.
 - The README and database guides run against isolated in-memory SQLite databases during doctests. Their hidden setup uses the same model, migrations, and application as the `news` example.
 - Rustdoc and Clippy reject warnings, including missing public documentation and pedantic Clippy checks.
-- Publishing to crates.io remains disabled; no release step runs.
+- Version 0.1.0 is published on crates.io. Run `cargo package --locked` to verify a registry archive without publishing it.

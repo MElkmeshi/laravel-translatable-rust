@@ -3,12 +3,12 @@ title: Installation & setup
 weight: 4
 ---
 
-This package uses `laravel-rust` 0.1.0 and Rust 1.99+. Install from Git; the crate is not published to crates.io.
+This package uses `laravel-rust` 0.1.0 and Rust 1.99+. Install version 0.1.0 from crates.io:
 
 ```toml
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.0", default-features = false, features = ["database-sqlite"] }
-spatie-laravel-translatable = { git = "https://github.com/spatie/laravel-translatable-rust", branch = "main" }
+spatie-laravel-translatable = "0.1.0"
 serde_json = "1"
 ```
 
