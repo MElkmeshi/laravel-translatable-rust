@@ -6,6 +6,7 @@ mod factory;
 mod model;
 mod query;
 mod translations;
+mod value;
 
 pub use config::{MissingTranslation, MissingTranslationCallback, Translatable, service_provider};
 pub use error::{Error, Result};
@@ -17,6 +18,7 @@ pub use serde_json::{Map, Value, json};
 /// Serialized model attributes, including nested translation maps.
 pub type Attributes = Map<String, Value>;
 pub use translations::{TranslationHasBeenSetEvent, Translations};
+pub use value::{get_translation_from_value, set_translation_in_value};
 
 #[cfg(doctest)]
 mod guide {

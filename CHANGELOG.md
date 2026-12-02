@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+- Add `get_translation_from_value` and `set_translation_in_value` to read and write raw JSON locale maps without a model, for rows read through query builders. Model translation reads and setters now delegate to them; their behavior is unchanged.
+
 ## 0.1.2
 
 - Keep locale environment parsing warning-free on current stable Clippy without raising the Rust 1.99 minimum or changing configuration behavior.
