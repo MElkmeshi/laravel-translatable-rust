@@ -3,7 +3,7 @@ title: Upgrading
 weight: 3
 ---
 
-The package depends on `laravel-rust` 0.1.0. Rust 1.99+ is required.
+The package depends on `laravel-rust` >=0.1.0, <1.0. Rust 1.99+ is required.
 
 ## From 0.1.0 to 0.1.1
 
