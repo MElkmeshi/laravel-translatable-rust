@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.1.3 - Unreleased
+## 0.1.4
+
+- Add `get_translation_from_value` and `set_translation_in_value` to read and write raw JSON locale maps without a model, for rows read through query builders. Model translation reads and setters now delegate to them; their behavior is unchanged.
+
+## 0.1.3
 
 - Allow Laravel Rust and package-tools releases below 1.0 while retaining the existing minimum versions.
 - Add lowest/latest Laravel Rust compatibility checks and refresh the yanked pin-project-lite lockfile dependency.
-
-## Unreleased
 
 ## 0.1.2
 

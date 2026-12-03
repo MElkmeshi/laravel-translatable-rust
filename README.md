@@ -26,6 +26,22 @@ item.update().name(draft.name).await?;
 
 Here, `item` is an application model implementing `HasTranslations`.
 
+## Raw JSON values
+
+For JSON locale maps read through a query builder or raw query, use the value functions without a model or application scope:
+
+```rust
+use spatie_translatable::{Translatable, get_translation_from_value, json, set_translation_in_value};
+
+let settings = Translatable::default();
+let mut name = json!({"en": "Hello"});
+set_translation_in_value(&mut name, "nl", "Hallo", &settings)?;
+assert_eq!(get_translation_from_value(&name, "nl", true, &settings)?, json!("Hallo"));
+# Ok::<(), spatie_translatable::Error>(())
+```
+
+These functions apply the configured fallback and null/empty-string rules. They do not run model hooks, call missing-key callbacks, dispatch events, or save to the database. See [getting and setting translations](https://spatie.be/docs/laravel-translatable-rust/v1/basic-usage/getting-and-settings-translations) for details.
+
 ## Support us
 
 [<img src="https://spatie.be/github-ad-image/laravel-translatable-rust.jpg" width="419px" />](https://spatie.be/github-ad-click/laravel-translatable-rust)

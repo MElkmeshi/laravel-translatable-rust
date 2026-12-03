@@ -1,3 +1,7 @@
+use crate::value::{
+    allowed_translations, allows_translation, locale_map, resolve_translation,
+    set_translation_in_value,
+};
 use crate::{
     Attributes, Error, HasTranslations, Map, MissingTranslation, Result, Translatable, Value,
 };
@@ -111,17 +115,11 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
                 _ => return Err(Error::InvalidTranslations(key.into())),
             }
         }
-        match value {
-            Value::Object(translations) => Ok(Some(translations)),
-            Value::Null => Ok(None),
-            Value::Array(values) if values.is_empty() => Ok(None),
-            _ => Err(Error::InvalidTranslations(key.into())),
-        }
+        locale_map(value, key)
     }
 
     fn allows_translation(&self, value: &Value) -> bool {
-        (!value.is_null() || self.settings.allow_null_for_translation)
-            && (value.as_str() != Some("") || self.settings.allow_empty_string_for_translation)
+        allows_translation(value, self.settings)
     }
 
     /// Return raw locale values in storage order, filtered by settings and optional locales.
@@ -133,16 +131,11 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         key: &str,
         allowed_locales: Option<&[&str]>,
     ) -> Result<Map<String, Value>> {
-        Ok(self
-            .translation_map(key)?
-            .into_iter()
-            .flat_map(Map::iter)
-            .filter(|(locale, value)| {
-                self.allows_translation(value)
-                    && allowed_locales.is_none_or(|allowed| allowed.contains(&locale.as_str()))
-            })
-            .map(|(locale, value)| (locale.clone(), value.clone()))
-            .collect())
+        let mut translations = allowed_translations(self.translation_map(key)?, self.settings);
+        if let Some(allowed) = allowed_locales {
+            translations.retain(|locale, _| allowed.contains(&locale.as_str()));
+        }
+        Ok(translations)
     }
 
     /// Return filtered locale maps for every declared translatable attribute.
@@ -221,49 +214,17 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         locale: &str,
         use_fallback_locale: bool,
     ) -> Result<Value> {
-        let translations = self.translation_map(key)?;
-        let get = |locale: &str| {
-            translations
-                .and_then(|translations| translations.get(locale))
-                .filter(|value| self.allows_translation(value))
-        };
-        let mut normalized = locale;
-        if get(locale).is_none() && use_fallback_locale {
-            let fallback = self
-                .model
-                .get_fallback_locale()
-                .or(self.settings.fallback_locale.as_deref())
-                .or(self.settings.app_fallback_locale.as_deref());
-            if let Some(fallback) = fallback.filter(|fallback| get(fallback).is_some()) {
-                normalized = fallback;
-            } else if self.settings.fallback_any
-                && let Some((first, _)) = translations
-                    .into_iter()
-                    .flat_map(Map::iter)
-                    .find(|(_, value)| self.allows_translation(value))
-            {
-                normalized = first;
-            }
-        }
         let base = key.split_once("->").map_or(key, |(column, _)| column);
-        let mut translation = if self
-            .model
-            .translation_attribute(base)
-            .is_none_or(Value::is_null)
-        {
-            Value::Null
-        } else {
-            get(normalized)
-                .filter(|value| !value.is_null())
-                .cloned()
-                .unwrap_or_else(|| {
-                    if self.settings.allow_null_for_translation {
-                        Value::Null
-                    } else {
-                        Value::String(String::new())
-                    }
-                })
-        };
+        let (mut translation, normalized) = resolve_translation(
+            self.translation_map(key)?,
+            self.model
+                .translation_attribute(base)
+                .is_none_or(Value::is_null),
+            locale,
+            use_fallback_locale,
+            self.model.get_fallback_locale(),
+            self.settings,
+        );
         if normalized != locale
             && let Some(callback) = &self.settings.missing_key_callback
         {
@@ -353,17 +314,13 @@ impl<'a, M: HasTranslations> Translations<'a, M> {
         locale: &str,
         value: impl Into<Value>,
     ) -> Result<&mut Self> {
-        let mut translations = self.get_translations(key, None)?;
-        let old_value = translations
-            .get(locale)
-            .filter(|value| !value.is_null())
-            .cloned()
-            .unwrap_or_else(|| Value::String(String::new()));
+        let mut translations = Value::Object(self.get_translations(key, None)?);
         let value = self
             .model
             .mutate_translation(key, locale, value.into(), self.settings)?;
-        translations.insert(locale.into(), value.clone());
-        write_model_path(self.model, key, Value::Object(translations))?;
+        let old_value =
+            set_translation_in_value(&mut translations, locale, value.clone(), self.settings)?;
+        write_model_path(self.model, key, translations)?;
         let payload = TranslationHasBeenSetEvent {
             model: serde_json::to_value(&*self.model)?,
             key: key.into(),
