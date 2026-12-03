@@ -55,7 +55,8 @@ assert_eq!(name, json!({"en": "Hello", "fr": "Bonjour"}));
 # Ok::<(), spatie_translatable::Error>(())
 ```
 
-- `get_translation_from_value` applies the package, application and `fallback_any` fallbacks and the null and empty-string settings. Model fallbacks, accessors and missing-key callbacks do not run.
+- `get_translation_from_value` tries the package fallback, or the application fallback when no package fallback is configured. Only that configured fallback is tried; `fallback_any` then permits the first allowed stored locale. Null and empty-string settings apply. Model fallbacks, accessors and missing-key callbacks do not run.
 - `set_translation_in_value` drops stored null and empty values that the settings do not allow, inserts the new value and returns the previous one. It runs no mutators and dispatches no event; the model setters use it and then dispatch `TranslationHasBeenSetEvent`.
+- A null or empty-array map becomes an object on write. Other non-object maps return `Error::InvalidTranslations` without changing the value. New null or empty-string translations are stored even when the settings exclude them from later reads. Neither function saves to the database.
 
 Use typed fields directly for ordinary model attributes. The translation view's mutable column references expose only JSON columns selected by your `HasTranslations` implementation.

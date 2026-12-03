@@ -101,3 +101,42 @@ fn malformed_values_are_rejected_without_changes() {
         assert_eq!(stored, malformed);
     }
 }
+
+#[test]
+fn package_fallback_overrides_application_and_raw_reads_skip_callbacks() {
+    let stored = json!({"en":"application", "fr":"first allowed"});
+    let settings = Translatable {
+        fallback_locale: Some("nl".into()),
+        missing_key_callback: Some(std::sync::Arc::new(|_| {
+            panic!("raw reads must not call model callbacks")
+        })),
+        ..Default::default()
+    };
+    assert_eq!(
+        get_translation_from_value(&stored, "it", true, &settings).unwrap(),
+        json!("")
+    );
+    let settings = Translatable {
+        fallback_locale: None,
+        ..settings
+    };
+    assert_eq!(
+        get_translation_from_value(&stored, "it", true, &settings).unwrap(),
+        json!("application")
+    );
+}
+
+#[test]
+fn writes_store_new_null_and_empty_values_before_read_filtering() {
+    let settings = Translatable::default();
+    for value in [Value::Null, json!("")] {
+        let mut stored = json!({"en":"previous", "nl":"retained"});
+        assert_eq!(
+            set_translation_in_value(&mut stored, "en", value.clone(), &settings).unwrap(),
+            json!("previous")
+        );
+        assert_eq!(stored, json!({"en":value, "nl":"retained"}));
+        set_translation_in_value(&mut stored, "fr", "new", &settings).unwrap();
+        assert_eq!(stored, json!({"nl":"retained", "fr":"new"}));
+    }
+}

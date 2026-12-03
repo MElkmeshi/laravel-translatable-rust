@@ -5,8 +5,9 @@ const RAW_VALUE: &str = "value";
 /// Read one locale from a raw JSON translation map, such as a column read through a query builder.
 ///
 /// This applies the same rules as [`crate::Translations::get_translation`]: values the settings
-/// do not allow are skipped, the package then application fallback is tried, and `fallback_any`
-/// permits the first allowed stored locale. A missing value is an empty string, or null when
+/// do not allow are skipped. The package fallback, or the application fallback when no package
+/// fallback is configured, is tried; `fallback_any` then permits the first allowed stored locale.
+/// A missing value is an empty string, or null when
 /// allowed or when `translations` is null. Model accessors and missing-key callbacks do not run.
 ///
 /// # Errors
