@@ -79,7 +79,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 # Ok(()) }).await }
 ```
 
-Register the directory with `Application::configure().with_migrations(laravel::db::migrations!("database/migrations"))`. Run `migrate` before querying the model. The [complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) shows boot, migrations, creates, updates, and reloads.
+On Laravel Rust 0.2, declare `laravel::db::migrations!(fn migrations = "database/migrations");` at module level, then register it with `Application::configure().with_migrations(migrations())`. On Laravel 0.1, pass `laravel::db::migrations!("database/migrations")` directly to `with_migrations` instead. Packages supporting both versions can use `spatie_package_tools::migrations!` from Package Tools 0.1.6 with its `database` feature enabled.
+
+Run `migrate` before querying the model. The [complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) shows boot, migrations, creates, updates, and reloads.
 
 ## Configuration
 
