@@ -16,7 +16,7 @@ sh scripts/check-features
 
 Set `RUSTDOCFLAGS` to `-D warnings` when running the documentation commands. In POSIX shells, prefix each command with `RUSTDOCFLAGS='-D warnings'`. In PowerShell, first run `$env:RUSTDOCFLAGS = '-D warnings'`.
 
-Run `./scripts/check` for all package checks and the runnable `news` example. Tests boot the real framework, migrate SQLite with `db::migrations!`, and use real model creates, JSON casts, typed updates, queries, pagination, providers, and event listeners. Native `#[laravel::test]`, `refresh_database`, and `event::fake` check event payloads, translation maps, and locale unions. A custom application model persists on its named connection while the default connection has no translation table. A file-backed test drops and reopens the application to verify persisted translations and migration history.
+Run `./scripts/check` for all package checks and the runnable `news` example. Tests boot the real framework, migrate SQLite with the 0.1 database macro that works on Laravel Rust 0.1 and 0.2, and use real model creates, JSON casts, typed updates, queries, pagination, providers, and event listeners. Native `#[laravel::test]`, `refresh_database`, and `event::fake` check event payloads, translation maps, and locale unions. A custom application model persists on its named connection while the default connection has no translation table. A file-backed test drops and reopens the application to verify persisted translations and migration history.
 
 Check the minimum supported Rust version:
 
