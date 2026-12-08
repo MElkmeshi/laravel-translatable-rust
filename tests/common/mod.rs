@@ -102,7 +102,7 @@ pub fn application(url: &str) -> Application {
 }
 
 pub fn migrations() -> db::Migrations {
-    laravel_rust_database_macros::migrations!("tests/migrations")
+    spatie_package_tools::migrations!("tests/migrations")
 }
 
 pub async fn migrate(app: &Application) {

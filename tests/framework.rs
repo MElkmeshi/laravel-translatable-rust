@@ -4,8 +4,11 @@ mod common;
 
 use laravel::{
     Application,
-    config::{Env, database::ConnectionConfig},
-    db::{Json, sqlx::sqlite::SqliteConnectOptions},
+    config::{
+        Env,
+        database::{ConnectionConfig, SqliteOptions},
+    },
+    db::Json,
     event,
 };
 use spatie_translatable::{HasTranslations, Translatable, TranslationHasBeenSetEvent, json};
@@ -25,9 +28,7 @@ fn application() -> Application {
                 match std::env::var("TEST_DATABASE_URL") {
                     Ok(url) => ConnectionConfig::new(url),
                     Err(_) => ConnectionConfig::sqlite(
-                        SqliteConnectOptions::new()
-                            .filename(filename)
-                            .in_memory(true),
+                        SqliteOptions::new().filename(filename).in_memory(true),
                     ),
                 },
             );

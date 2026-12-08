@@ -41,9 +41,7 @@ pub async fn application() -> laravel::Application {
             config.database.default = "app".into();
             config.database.add_connection("app", connection);
         })
-        .with_migrations(laravel_rust_database_macros::migrations!(
-            "examples/migrations"
-        ))
+        .with_migrations(spatie_package_tools::migrations!("examples/migrations"))
         .create();
     app.command("migrate --force").await.assert_successful();
     app
