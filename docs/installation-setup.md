@@ -3,12 +3,12 @@ title: Installation & setup
 weight: 4
 ---
 
-This release uses Laravel Rust 0.3 or newer, package-tools 0.1.8 or newer and Rust 1.99+. Install version 0.1.6 from crates.io:
+This package uses `laravel-rust` >=0.1.0, <1.0 and Rust 1.99+. Install version 0.1.5 from crates.io:
 
 ```toml
 [dependencies]
-laravel = { package = "laravel-rust", version = ">=0.3.0, <1.0", default-features = false, features = ["database-sqlite"] }
-spatie-laravel-translatable = "0.1.6"
+laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", default-features = false, features = ["database-sqlite"] }
+spatie-laravel-translatable = "0.1.5"
 serde_json = "1"
 ```
 
@@ -53,33 +53,31 @@ impl HasTranslations for NewsItem {
 }
 ```
 
-Create JSON columns with a real migration:
+Create JSON columns inside a transaction:
 
 ```rust
 # mod support { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/support/mod.rs")); }
-use laravel::db::Transaction;
-
-pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.schema().create("news_items", |table| {
-        table.id();
-        table.json("name");
-        table.json("meta");
+pub async fn migrate() -> laravel::Result<()> {
+    laravel::db::transaction(async |tx| {
+        tx.schema().create("news_items", |table| {
+            table.id();
+            table.json("name");
+            table.json("meta");
+        }).await
     }).await
 }
 # #[tokio::main]
 # async fn main() -> laravel::Result<()> {
 # let app = support::application().await;
 # app.scope(async || -> laravel::Result<()> {
-# laravel::db::transaction(async |tx| {
-#     tx.schema().drop("news_items").await?;
-#     migrate(tx).await
-# }).await?;
+# laravel::db::default_connection()?.schema().drop("news_items").await?;
+# migrate().await?;
 # let item = support::NewsItem::create().name(laravel::db::Json(serde_json::json!({"en":"Hello"}))).meta(laravel::db::Json(serde_json::json!({}))).await?;
 # assert_eq!(item.name.0, serde_json::json!({"en":"Hello"}));
 # Ok(()) }).await }
 ```
 
-Declare `laravel::db::migrations!(fn migrations = "database/migrations");` at module level, then register it with `Application::configure().with_migrations(migrations())`. Alternatively, enable the `database` feature on Package Tools 0.1.8 or newer and pass `spatie_package_tools::migrations!("database/migrations")` directly to `with_migrations`.
+On Laravel Rust 0.2 and 0.3, declare `laravel::db::migrations!(fn migrations = "database/migrations");` at module level, then register it with `Application::configure().with_migrations(migrations())`. Laravel 0.1 uses the expression form `laravel::db::migrations!("database/migrations")`. Migration functions take `AnyTransaction` on 0.1 and 0.2, or `Transaction` on 0.3. The example above uses the schema API inside the application scope so it does not name either transaction type.
 
 Run `migrate` before querying the model. The [complete example](https://github.com/spatie/laravel-translatable-rust/blob/main/examples/news.rs) shows boot, migrations, creates, updates, and reloads.
 

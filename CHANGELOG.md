@@ -1,11 +1,5 @@
 # Changelog
 
-## 0.1.6
-
-- Support Laravel Rust 0.3 database configuration and migrations. Thanks to Mohamed Elkmeshi (@MElkmeshi) for the migration.
-- Require package-tools 0.1.8 and refresh dependencies to remove yanked versions.
-- Check the native SQLite, MySQL and PostgreSQL driver graphs.
-
 ## 0.1.4
 
 - Add `get_translation_from_value` and `set_translation_in_value` to read and write raw JSON locale maps without a model, for rows read through query builders. Model translation reads and setters now delegate to them; their behavior is unchanged.
