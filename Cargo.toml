@@ -19,7 +19,7 @@ features = ["database-sqlite"]
 name = "spatie_translatable"
 
 [dependencies]
-laravel = { package = "laravel-rust", version = ">=0.1.0, <1.0", default-features = false, features = ["database"] }
+laravel = { package = "laravel-rust", version = ">=0.3.0, <1.0", default-features = false, features = ["database"] }
 spatie-laravel-package-tools = ">=0.1.8, <1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
